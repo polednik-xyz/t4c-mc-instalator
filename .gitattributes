@@ -1,0 +1,2 @@
+# Instalátor je bat + PowerShell v jednom souboru: musí zůstat přesně v CRLF a bez BOM.
+*.bat -text
