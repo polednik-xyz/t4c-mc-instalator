@@ -181,7 +181,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 # --- Animovaná konzole (C#): sníh, logo, ohňostroj, progress bary, stahování ---
 if (-not ('T4CUI' -as [type])) {
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing, PresentationCore, WindowsBase, System.Xaml, System.Web.Extensions -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -518,6 +518,7 @@ public static class T4CUI {
             need = (mode == M_DONE && pHead.Length > 0 ? 2 : 0) + 6;
             foreach (string raw in pLines) need += Wrap(raw.TrimStart('!', '#', '~'), Math.Max(10, iw)).Count;
         }
+        else if (mode == M_CHECK && pIds.Length > 0) need = 20;   // místo pro náhled z Modrinthu
         return Math.Max(1, Math.Min(10, H - 3 - need));
     }
 
@@ -562,7 +563,76 @@ public static class T4CUI {
             Put(xx, yy, pChk[k] ? "[■]" : "[ ]", pChk[k] ? GREENC : DIM);
             Put(xx + 4, yy, Clip(pItems[k], cw - 6), k == pSel ? WHITE : CREAM);
         }
+        if (pIds.Length == pItems.Length && pSel >= 0 && pSel < pIds.Length)
+            DrawPreview(ix, iw, y + (pItems.Length + cols - 1) / cols + 1, bot - 2, pIds[pSel]);
         Put(ix, bot, Clip(pHint, iw), DIM);
+    }
+
+    // Náhled modu pod seznamem: ikona (pixely z půlbloků), název, čísla, popis, kategorie, odkaz.
+    static void DrawPreview(int ix, int iw, int y, int last, string id) {
+        if (string.IsNullOrEmpty(id) || last - y < 3) return;
+        int rule = Mix(PANELC, DIM, 0.45);
+        for (int k = 0; k < iw; k++) Put(ix + k, y, "─", rule);
+        Put(ix + 2, y, " Náhled z Modrinthu ", DIM);
+        y++;
+        int rows = last - y + 1, end = y + rows;
+        MrMod m; mr.TryGetValue(id, out m);
+        if (m == null) {
+            Put(ix, y, Clip(mrState == 3 ? "Náhled se nepodařilo načíst (jsi online?). Instalaci to nevadí." : "Načítám z Modrinthu" + new string('.', 1 + (int)(T * 3) % 3), iw), DIM);
+            return;
+        }
+        int isz = Math.Min(10, rows) * 2;
+        if (m.Icon != null) Img(ix, y, Resample(m.Icon, m.IconW, m.IconH, isz, isz), isz, isz);
+        else for (int r = 0; r < isz / 2; r++) Fill(ix, y + r, isz, C(24, 34, 46));
+        int tx = ix + isz + 3, tw = ix + iw - tx;
+        int ty = y;
+        Put(tx, ty++, Clip(m.Title, tw), GOLD);
+        Put(tx, ty++, Clip(Count(m.Downloads) + " stažení  ·  " + Count(m.Follows) + " sledujících", tw), DIM);
+        if (rows >= 7) ty++;
+        int tail = 1 + (m.Cats.Length > 0 && rows >= 6 ? 1 : 0);
+        List<string> d = Wrap(m.Desc, tw);
+        for (int k = 0; k < d.Count && ty < end - tail; k++) {
+            string l = d[k];
+            if (ty == end - tail - 1 && k < d.Count - 1) l = Clip(l + " …", tw);
+            Put(tx, ty++, l, CREAM);
+        }
+        if (tail == 2) Put(tx, ty++, Clip(m.Cats, tw), DIM);
+        if (ty < end) Put(tx, ty, Clip("modrinth.com/mod/" + m.Slug + "  ·  M otevře v prohlížeči", tw), DIM);
+    }
+    // Obrázek w × h px (h sudé) od znaku (x, y): jeden znak ▀ = dva pixely nad sebou, průhlednost se míchá s pozadím panelu.
+    static void Img(int x, int y, int[] px, int w, int h) {
+        for (int r = 0; r < h / 2; r++) {
+            int yy = y + r; if (yy < 0 || yy >= H) continue;
+            for (int c = 0; c < w; c++) {
+                int xx = x + c; if (xx < 0 || xx >= W) continue;
+                int i = yy * W + xx, b = CellBg(i);
+                ch[i] = '▀'; fg[i] = Over(px[2 * r * w + c], b); bg[i] = Over(px[(2 * r + 1) * w + c], b);
+            }
+        }
+    }
+    static int Over(int argb, int b) { return Mix(b, argb & 0xFFFFFF, ((argb >> 24) & 255) / 255.0); }
+    // Zmenšení průměrem plochy (váženo průhledností), ARGB.
+    static int[] Resample(int[] src, int sw, int sh, int dw, int dh) {
+        int[] o = new int[dw * dh];
+        for (int y = 0; y < dh; y++) {
+            int y0 = y * sh / dh, y1 = Math.Max(y0 + 1, (y + 1) * sh / dh);
+            for (int x = 0; x < dw; x++) {
+                int x0 = x * sw / dw, x1 = Math.Max(x0 + 1, (x + 1) * sw / dw);
+                long r = 0, g = 0, b = 0, a = 0; int n = 0;
+                for (int yy = y0; yy < y1; yy++) for (int xx = x0; xx < x1; xx++) {
+                    int c = src[yy * sw + xx], ca = (c >> 24) & 255;
+                    r += ((c >> 16) & 255) * ca; g += ((c >> 8) & 255) * ca; b += (c & 255) * ca; a += ca; n++;
+                }
+                o[y * dw + x] = a == 0 ? 0 : ((int)(a / n) << 24) | ((int)(r / a) << 16) | ((int)(g / a) << 8) | (int)(b / a);
+            }
+        }
+        return o;
+    }
+    static string Count(long n) {
+        CultureInfo cz = CultureInfo.GetCultureInfo("cs-CZ");
+        if (n >= 1000000) return (n / 1e6).ToString(n >= 100000000 ? "0" : "0.#", cz) + " mil.";
+        if (n >= 1000) return (n / 1e3).ToString(n >= 100000 ? "0" : "0.#", cz) + " tis.";
+        return n.ToString(cz);
     }
 
     static void DrawDialog(int ix, int iw, int y, int bot) {
@@ -800,14 +870,24 @@ public static class T4CUI {
     }
 
     public static void SetCheck(string title, string[] info, string[] labels, bool[] state, int sel) {
-        lock (L) { mode = M_CHECK; pTitle = title; pInfo = info ?? new string[0]; pItems = labels; pChk = (bool[])state.Clone(); pSel = sel; pHint = "←↑↓→ pohyb    Mezerník zapnout/vypnout    A všechno    Enter pokračovat    Esc zpět"; }
+        lock (L) { mode = M_CHECK; pTitle = title; pInfo = info ?? new string[0]; pItems = labels; pChk = (bool[])state.Clone(); pSel = sel;
+            pHint = pIds.Length > 0 ? "←↑↓→ pohyb   Mezerník zapnout/vypnout   A všechno   M Modrinth   Enter pokračovat   Esc zpět"
+                                    : "←↑↓→ pohyb    Mezerník zapnout/vypnout    A všechno    Enter pokračovat    Esc zpět"; }
     }
     // req[i] = index modu, který i potřebuje (nebo -1)
     public static bool[] CheckList(string title, string[] info, string[] labels, bool[] state, int[] req) {
         SetCheck(title, info, labels, state, 0);
-        int n = labels.Length;
+        try { return CheckLoop(labels.Length, req); } finally { lock (L) pIds = new string[0]; }
+    }
+    static bool[] CheckLoop(int n, int[] req) {
         while (true) {
             ConsoleKeyInfo k = Key();
+            if (k.Key == ConsoleKey.M) {
+                string url = null;
+                lock (L) { MrMod m; if (pSel < pIds.Length && mr.TryGetValue(pIds[pSel] ?? "", out m) && m.Slug.Length > 0) url = "https://modrinth.com/mod/" + m.Slug; }
+                if (url != null) try { Process.Start(url); } catch { }
+                continue;
+            }
             lock (L) {
                 int cols = pCols;
                 if (k.Key == ConsoleKey.RightArrow || k.Key == ConsoleKey.Tab) pSel = Math.Min(n - 1, pSel + 1);
@@ -826,6 +906,80 @@ public static class T4CUI {
         if (req == null) return;
         if (on && req[i] >= 0) pChk[req[i]] = true;
         if (!on) for (int j = 0; j < req.Length; j++) if (req[j] == i) pChk[j] = false;
+    }
+
+    // ---------- náhled modů z Modrinthu (stahuje se na pozadí, jednou za běh) ----------
+    class MrMod { public string Title = "", Desc = "", Slug = "", Cats = ""; public long Downloads, Follows; public int[] Icon; public int IconW, IconH; }
+    static readonly Dictionary<string, MrMod> mr = new Dictionary<string, MrMod>();
+    static volatile int mrState;   // 0 nic, 1 načítám, 2 načteno, 3 chyba
+    static string[] pIds = new string[0];
+    public static string PreviewError = "";
+    const string MR_UA = "polednik-xyz/t4c-mc-instalator (mc.polednik.xyz)";
+    static readonly Dictionary<string, string> MrCat = new Dictionary<string, string> {
+        { "adventure", "dobrodružství" }, { "utility", "užitečné" }, { "optimization", "optimalizace" }, { "storage", "inventář" },
+        { "decoration", "vzhled" }, { "transportation", "cestování" }, { "library", "knihovna" }, { "food", "jídlo" },
+        { "game-mechanics", "herní mechaniky" }, { "social", "hráči" }, { "management", "správa" }, { "equipment", "vybavení" },
+        { "magic", "magie" }, { "mobs", "moby" }, { "technology", "technika" }, { "worldgen", "generování světa" } };
+
+    // ids[i] = ID projektu na Modrinthu pro i-tou položku příštího CheckList (prázdné = bez náhledu).
+    public static void Previews(string[] ids) {
+        lock (L) pIds = ids ?? new string[0];
+        if (mrState == 1 || mrState == 2) return;
+        mrState = 1; PreviewError = "";
+        string[] want = Array.FindAll(pIds, s => !string.IsNullOrEmpty(s));
+        Thread t = new Thread(() => LoadPreviews(want)); t.IsBackground = true; t.SetApartmentState(ApartmentState.STA); t.Start();
+    }
+    static byte[] Get(string url) {
+        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+        req.UserAgent = MR_UA; req.Timeout = 10000; req.ReadWriteTimeout = 10000;
+        using (WebResponse resp = req.GetResponse()) using (Stream s = resp.GetResponseStream()) using (MemoryStream ms = new MemoryStream()) { s.CopyTo(ms); return ms.ToArray(); }
+    }
+    static string Str(Dictionary<string, object> p, string k) { object v; return p.TryGetValue(k, out v) && v != null ? v.ToString() : ""; }
+    // Bez emoji a řídicích znaků (konzole je neumí zarovnat), mezery sloučené.
+    static string Clean(string s) {
+        StringBuilder b = new StringBuilder(); bool sp = false;
+        foreach (char c in s ?? "") {
+            if (char.IsSurrogate(c) || c == '️' || c == '‍') continue;
+            bool ws = char.IsWhiteSpace(c) || char.IsControl(c);
+            if (ws) { if (!sp && b.Length > 0) b.Append(' '); sp = true; } else { b.Append(c); sp = false; }
+        }
+        return b.ToString().Trim();
+    }
+    // Dekóduje PNG/JPEG/GIF/WebP (ikony na Modrinthu bývají WebP) přes WIC (WPF) do ARGB, velké obrázky hned zmenší.
+    static int[] Decode(byte[] data, int maxW, out int w, out int h) {
+        var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(data), System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+        var cv = new System.Windows.Media.Imaging.FormatConvertedBitmap(dec.Frames[0], System.Windows.Media.PixelFormats.Bgra32, null, 0);
+        w = cv.PixelWidth; h = cv.PixelHeight; int[] px = new int[w * h]; cv.CopyPixels(px, w * 4, 0);
+        if (w > maxW) { int nh = Math.Max(1, h * maxW / w); px = Resample(px, w, h, maxW, nh); w = maxW; h = nh; }
+        return px;
+    }
+    static void LoadPreviews(string[] ids) {
+        try {
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+            string url = "https://api.modrinth.com/v2/projects?ids=" + Uri.EscapeDataString("[\"" + string.Join("\",\"", ids) + "\"]");
+            var js = new System.Web.Script.Serialization.JavaScriptSerializer(); js.MaxJsonLength = int.MaxValue;
+            object[] arr = (object[])js.DeserializeObject(Encoding.UTF8.GetString(Get(url)));
+            List<MrMod> mods = new List<MrMod>(); List<string> icons = new List<string>();
+            foreach (object o in arr) {
+                Dictionary<string, object> p = o as Dictionary<string, object>; if (p == null) continue;
+                MrMod m = new MrMod();
+                m.Title = Clean(Str(p, "title")); m.Desc = Clean(Str(p, "description")); m.Slug = Str(p, "slug");
+                long v; if (long.TryParse(Str(p, "downloads"), out v)) m.Downloads = v; if (long.TryParse(Str(p, "followers"), out v)) m.Follows = v;
+                List<string> cats = new List<string>();
+                object co; if (p.TryGetValue("categories", out co) && co is object[]) foreach (object c in (object[])co) { string s = c.ToString(), t; cats.Add(MrCat.TryGetValue(s, out t) ? t : s); }
+                m.Cats = string.Join("  ·  ", cats);
+                mods.Add(m); icons.Add(Str(p, "icon_url"));
+                lock (L) mr[Str(p, "id")] = m;
+            }
+            mrState = 2;
+            for (int i = 0; i < mods.Count; i++) {
+                if (icons[i].Length == 0) continue;
+                try {
+                    int w, h; int[] px = Decode(Get(icons[i]), 64, out w, out h);
+                    lock (L) { mods[i].Icon = px; mods[i].IconW = w; mods[i].IconH = h; }
+                } catch (Exception e) { PreviewError = icons[i] + ": " + e.Message; }
+            }
+        } catch (Exception e) { PreviewError = e.Message; mrState = 3; }
     }
 
     public static void SetDialog(int m, string title, string head, string[] lines, string[] buttons, int sel, string hint) {
@@ -1462,7 +1616,10 @@ function Invoke-Guarded([scriptblock]$Action) {
 function Select-Optional([object[]]$Opt, [bool[]]$State, [string]$Info) {
     $emb = -1; for ($i = 0; $i -lt $Opt.Count; $i++) { if ($Opt[$i].File -match '^embeddium') { $emb = $i } }
     $req = [int[]]@(for ($i = 0; $i -lt $Opt.Count; $i++) { if ($Opt[$i].File -match '^oculus') { $emb } else { -1 } })
+    # Náhled z Modrinthu: ID projektu je v URL souboru (cdn.modrinth.com/data/<id>/...).
+    [T4CUI]::Previews([string[]]@($Opt | ForEach-Object { if ($_.Url -match '^https://cdn\.modrinth\.com/data/([A-Za-z0-9]+)/') { $Matches[1] } else { '' } }))
     $res = [T4CUI]::CheckList('Volitelné mody', [string[]]@($Info, 'Oculus (shadery) potřebuje Embeddium, zapne se s ním.'), [string[]]@($Opt | ForEach-Object { $_.Label }), $State, $req)
+    if ([T4CUI]::PreviewError) { Write-Log "Náhled z Modrinthu: $([T4CUI]::PreviewError)" 'WARN' }
     if ($null -eq $res) { return $null }
     return , $res
 }

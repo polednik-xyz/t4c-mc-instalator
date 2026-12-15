@@ -13,6 +13,11 @@ Mody jsou v `T4C-Instalator.bat` v bloku `$ModManifest`, jeden na řádek:
 - **supermartijn642configlib je povinný:** server ho má s povinným síťovým kanálem.
 - Oculus potřebuje Embeddium; v nabídce se zapne s ním.
 - Mody jen pro server (LuckPerms, TAB, BlueMap, Chunky, spark, DirectAuth, …) do klienta nepatří.
+- **Náhled volitelných modů** (ikona, popis, stažení, kategorie) se načítá živě z Modrinth API
+  (`GET /v2/projects?ids=…`) na pozadí. ID projektu se bere z URL v `$ModManifest` (`cdn.modrinth.com/data/<id>/…`),
+  takže pro nový volitelný mod se nic dalšího nevyplňuje. Bez internetu se náhled jen nezobrazí a instalace jede dál.
+  Ikony jsou často WebP, dekóduje je WIC přes WPF (umí to Windows 10 1809+). Screenshoty z galerie se neukazují:
+  má je málo modů a v konzoli by z nich byl jen barevný šum.
 
 ## Změna seznamu
 
