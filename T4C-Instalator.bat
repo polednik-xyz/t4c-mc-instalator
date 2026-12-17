@@ -1434,24 +1434,32 @@ function Install-Forge([string]$GameDir, [string]$JavaExe, [scriptblock]$Progres
     & $Progress -1 'Instaluji Forge (může to trvat pár minut)...'
     Write-Log "Spouštím Forge installer (--installClient) v $GameDir s Javou $JavaExe"
     # Relativní cesty + pracovní složka: obejde problémy Javy s diakritikou v argumentech.
+    # Výstup Forge zachytíme sami do t4c-forge.log: vlastní log si Forge u cest s diakritikou ukládá jinam a ztratil by se.
     $psi = New-Object Diagnostics.ProcessStartInfo
-    $psi.FileName = $JavaExe; $psi.Arguments = '-jar t4c-forge-installer.jar --installClient .'; $psi.WorkingDirectory = $GameDir
+    $psi.FileName = $env:ComSpec; $psi.Arguments = '/d /c ""' + $JavaExe + '" -jar t4c-forge-installer.jar --installClient . > t4c-forge.log 2>&1"'; $psi.WorkingDirectory = $GameDir
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $p = [Diagnostics.Process]::Start($psi)
-    $flog = "$jar.log"
+    $flog = Join-Path $GameDir 't4c-forge.log'
     while (-not $p.HasExited) {
         Start-Sleep -Milliseconds 250
         $last = Get-LastLine $flog
         if ($last) { & $Progress -1 ('Forge: ' + $last) }
     }
-    $flog = "$jar.log"
+    $p.WaitForExit()
+    $ftext = ''
     if (Test-Path -LiteralPath $flog) {
-        try { [IO.File]::AppendAllText($LogPath, "----- Forge installer log -----`r`n" + [IO.File]::ReadAllText($flog) + "`r`n----- konec Forge logu -----`r`n", $Utf8) } catch {}
-        Remove-Item -LiteralPath $flog -Force -ErrorAction SilentlyContinue
+        try { $ftext = [IO.File]::ReadAllText($flog) } catch {}
+        try { [IO.File]::AppendAllText($LogPath, "----- Forge installer log -----`r`n" + $ftext + "`r`n----- konec Forge logu -----`r`n", $Utf8) } catch {}
+        Remove-Item -LiteralPath $flog, "$jar.log", (Join-Path $GameDir 'installer.log') -Force -ErrorAction SilentlyContinue
     }
     Remove-Item -LiteralPath $jar -Force -ErrorAction SilentlyContinue
     $ok = Test-Path -LiteralPath (Join-Path $GameDir "versions\$($Cfg.ForgeId)\$($Cfg.ForgeId).json")
-    if ($p.ExitCode -ne 0 -or -not $ok) { throw "Instalace Forge se nepovedla (kód $($p.ExitCode)). Podrobnosti jsou v $LogPath" }
+    if ($p.ExitCode -ne 0 -or -not $ok) {
+        if ($ftext -match 'Failed to (download|establish connection)|ConnectException|SocketTimeout|UnknownHost|SSLHandshake') {
+            throw "Forge nemohl stáhnout své knihovny (síť, firewall nebo antivirus).`nZkus to znovu, případně na chvíli vypni VPN nebo antivirus, nebo zkus jinou síť.`nPodrobnosti jsou v $LogPath"
+        }
+        throw "Instalace Forge se nepovedla (kód $($p.ExitCode)). Podrobnosti jsou v $LogPath"
+    }
     Write-Log "Forge $($Cfg.ForgeId) nainstalován" 'OK'
 }
 

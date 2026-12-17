@@ -10,6 +10,9 @@
   - přenosná Java jde do `C:\Users\Public\T4C-MC\java`, když `%LOCALAPPDATA%` obsahuje diakritiku;
   - nalezená Java v cestě s diakritikou se ignoruje (Forge installer by s ní spadl).
   Složka hry s diakritikou nevadí: Forge installer běží s pracovní složkou `.minecraft` a argumentem `.`.
+- **Log Forge:** vlastní `<jar>.log` si Forge u cesty s diakritikou ukládá jinam (`installer.log`). Instalátor proto Forge
+  spouští přes `cmd /c … > t4c-forge.log 2>&1` a výstup přidá do `T4C-instalator.log`. Když Forge nemůže nic
+  stáhnout (síť, firewall, antivirus), hráč dostane srozumitelnou hlášku místo „kód 1“.
 
 ## Instalace „T4C MC“ v oficiálním launcheru
 
