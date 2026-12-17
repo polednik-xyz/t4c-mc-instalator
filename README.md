@@ -16,14 +16,15 @@ Nepotřebuješ práva správce. Ovládá se šipkami, Enterem a Esc.
 ## Co instalátor dělá
 
 - Najde tvou instalaci Minecraftu (oficiální launcher nebo instanci v Prism Launcheru). Jinou složku můžeš vybrat v menu.
-- Když chybí Forge 47.4.28, nabídne ho stáhnout z `maven.minecraftforge.net` a nainstaluje ho. Když chybí Java 17, nabídne Eclipse Temurin 17 do `%LOCALAPPDATA%\T4C-MC\java`.
+- Když chybí Forge 47.4.28, nabídne ho stáhnout z `maven.minecraftforge.net` a nainstaluje ho. Když chybí Java 17, nabídne Eclipse Temurin 17 do `%LOCALAPPDATA%\T4C-MC\java` (když máš v uživatelském jménu diakritiku, tak do `C:\Users\Public\T4C-MC\java`).
+- Když v launcheru chybí instalace s Forge, vytvoří ji (jmenuje se **T4C MC**). Před instalací tě požádá o zavření Minecraft Launcheru, jinak by ji launcher při zavření smazal.
 - Stáhne mody z Modrinthu (Expandability z CurseForge), každý soubor ověří otiskem SHA-512 a uloží si je do `%LOCALAPPDATA%\T4C-MC\cache` (asi 320 MB), takže další spuštění je rychlé.
 - **Nic nemaže:** původní složku `mods` přesune do `mods_backup_<datum>`.
 - Přidá server **T4C MC** do seznamu serverů. Tvoje ostatní servery zůstanou.
 - V oficiálním launcheru nastaví profilu Forge paměť 4–6 GB podle RAM (jen když tam žádná není).
 - Všechno zapisuje do `T4C-instalator.log` vedle sebe.
 
-Volitelné mody můžeš později přidat nebo odebrat v menu **Přidat / odebrat volitelné mody**.
+Volitelné mody můžeš později přidat nebo odebrat v menu **Přidat / odebrat volitelné mody** (položka se ukáže, až je T4C MC nainstalovaný).
 
 ## Na serveru
 
@@ -38,4 +39,5 @@ Pošli soubor `T4C-instalator.log`, který je vedle instalátoru.
 
 ## Pro správce
 
-Seznam modů a proč je takový, jaký je: [docs/mody.md](docs/mody.md).
+- Seznam modů a proč je takový, jaký je: [docs/mody.md](docs/mody.md).
+- Java, cesty s diakritikou a profil v launcheru: [docs/java-a-launcher.md](docs/java-a-launcher.md).
