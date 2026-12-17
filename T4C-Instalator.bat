@@ -1131,7 +1131,13 @@ public static class T4CUI {
 
 # --- Log ---------------------------------------------------------------------
 $LogPath = Join-Path $Here 'T4C-instalator.log'
-try { [IO.File]::AppendAllText($LogPath, '') } catch { $LogPath = Join-Path $env:TEMP 'T4C-instalator.log' }
+# %TEMP% bývá u jmen s diakritikou zkrácený na 8.3 (C:\Users\JI10BB~1), s tím cmdlety PowerShellu padají.
+$WorkDir = Join-Path $env:LOCALAPPDATA 'T4C-MC\tmp'; [void][IO.Directory]::CreateDirectory($WorkDir)
+if ($env:TEMP -match '~') { $env:TEMP = $WorkDir; $env:TMP = $WorkDir }
+# Java 17 neumí běžet ze složky, jejíž cesta má znaky mimo ANSI kódovou stránku (např. 'ř' na anglických Windows):
+# nenačte net.dll. U jmen s diakritikou proto Javu dáme do C:\Users\Public\T4C-MC\java.
+$JavaDir = if ($env:LOCALAPPDATA -match '[^\x00-\x7F]') { Join-Path $env:PUBLIC 'T4C-MC\java' } else { Join-Path $env:LOCALAPPDATA 'T4C-MC\java' }
+try { [IO.File]::AppendAllText($LogPath, '') } catch { $LogPath = Join-Path $WorkDir 'T4C-instalator.log' }
 $Utf8 = New-Object Text.UTF8Encoding $false
 $UI = $false
 
@@ -1178,7 +1184,7 @@ function Find-Java {
     $cand = New-Object Collections.Generic.List[string]
     if ($env:JAVA_HOME) { $cand.Add((Join-Path $env:JAVA_HOME 'bin\java.exe')) }
     Get-Command java.exe -All -ErrorAction SilentlyContinue | ForEach-Object { $cand.Add($_.Source) }
-    $roots = @("$env:LOCALAPPDATA\T4C-MC\java", "$env:APPDATA\.minecraft\runtime",
+    $roots = @($JavaDir, "$env:APPDATA\.minecraft\runtime",
         "$env:LOCALAPPDATA\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime",
         "$env:APPDATA\PrismLauncher\java", "$env:ProgramFiles\Eclipse Adoptium", "$env:ProgramFiles\Java",
         "$env:ProgramFiles\Zulu", "$env:ProgramFiles\Microsoft", "$env:ProgramFiles\BellSoft", "$env:ProgramFiles\Amazon Corretto")
@@ -1187,7 +1193,7 @@ function Find-Java {
     }
     $best = $null
     foreach ($j in ($cand | Select-Object -Unique)) {
-        if (-not (Test-Path -LiteralPath $j)) { continue }
+        if ($j -match '[^\x00-\x7F]' -or -not (Test-Path -LiteralPath $j)) { continue }   # Java v cestě s diakritikou Forge nespustí
         $maj = Get-JavaMajor $j
         if ($maj -ge 17 -and (-not $best -or $maj -lt $best.Major)) { $best = [pscustomobject]@{ Path = $j; Major = $maj } }
     }
@@ -1403,12 +1409,12 @@ function Get-ModFiles([object[]]$Items) {
 # --- Java + Forge ----------------------------------------------------------
 function Install-PortableJava([scriptblock]$Progress) {
     $info = (Invoke-RestMethod -Uri $Cfg.JavaApi -UseBasicParsing -Headers @{ 'User-Agent' = 'T4C-MC-Installer/1.0' })[0].binary.package
-    $dir = Join-Path $env:LOCALAPPDATA 'T4C-MC\java'; [void][IO.Directory]::CreateDirectory($dir)
-    $zip = Join-Path $env:TEMP 't4c-jre17.zip'
+    $dir = $JavaDir; [void][IO.Directory]::CreateDirectory($dir)
+    $zip = Join-Path $WorkDir 't4c-jre17.zip'
     Get-Download $info.link $zip $Progress 'Java 17'
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $info.checksum) { Remove-Item -LiteralPath $zip -Force; throw 'Stažená Java nemá správný kontrolní součet. Zkus to znovu.' }
     [void](Expand-ZipEntries $zip $null $dir -Progress $Progress -What 'Rozbaluji Javu 17')
-    Remove-Item -LiteralPath $zip -Force
+    [IO.File]::Delete($zip)
     $java = Get-ChildItem -LiteralPath $dir -Recurse -Filter java.exe | Select-Object -First 1
     if (-not $java) { throw 'Javu se nepodařilo rozbalit.' }
     Write-Log "Java 17 nainstalována do $($java.FullName)" 'OK'
@@ -1449,30 +1455,38 @@ function Install-Forge([string]$GameDir, [string]$JavaExe, [scriptblock]$Progres
     Write-Log "Forge $($Cfg.ForgeId) nainstalován" 'OK'
 }
 
-# Nastaví paměť v profilu Forge oficiálního launcheru (jen když tam ještě žádná -Xmx není).
+# Zajistí profil s Forge v oficiálním launcheru: když chybí (Forge byl už dřív nainstalovaný, nebo ho launcher smazal),
+# vytvoří 'T4C MC'. Paměť nastaví jen tam, kde ještě žádná -Xmx není.
 function Set-ForgeProfileMemory([string]$GameDir) {
     $gb = 8; try { $gb = [Math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB) } catch {}
     $x = if ($gb -ge 16) { 6 } elseif ($gb -ge 12) { 5 } else { 4 }
     $jvm = "-Xmx${x}G -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=50 -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:G1HeapRegionSize=16M"
     $set = $false
-    foreach ($f in 'launcher_profiles.json', 'launcher_profiles_microsoft_store.json') {
+    $files = @('launcher_profiles.json', 'launcher_profiles_microsoft_store.json' | Where-Object { Test-Path -LiteralPath (Join-Path $GameDir $_) })
+    if (-not $files.Count) { [IO.File]::WriteAllText((Join-Path $GameDir 'launcher_profiles.json'), '{"profiles":{},"settings":{},"version":3}', $Utf8); $files = @('launcher_profiles.json') }
+    foreach ($f in $files) {
         $p = Join-Path $GameDir $f
-        if (-not (Test-Path -LiteralPath $p)) { continue }
         $j = [IO.File]::ReadAllText($p) | ConvertFrom-Json
-        if (-not $j.profiles) { continue }
         $changed = $false
+        if (-not $j.profiles) { $j | Add-Member -NotePropertyName profiles -NotePropertyValue ([pscustomobject]@{}) -Force }
+        if (-not @($j.profiles.PSObject.Properties | Where-Object { $_.Value.lastVersionId -eq $Cfg.ForgeId }).Count) {
+            $now = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+            $j.profiles | Add-Member -NotePropertyName 't4c-mc' -NotePropertyValue ([pscustomobject][ordered]@{ created = $now; icon = 'Furnace'; lastUsed = $now; lastVersionId = $Cfg.ForgeId; name = 'T4C MC'; type = 'custom' }) -Force
+            Write-Log "Profil s Forge v ${f} chyběl: vytvořen profil 'T4C MC'" 'OK'; $changed = $true
+        }
+        $memSet = $false
         foreach ($prop in $j.profiles.PSObject.Properties) {
             $pr = $prop.Value
             if ($pr.lastVersionId -eq $Cfg.ForgeId -and -not ("$($pr.javaArgs)" -match '-Xmx')) {
                 if ($pr.PSObject.Properties['javaArgs']) { $pr.javaArgs = $jvm } else { $pr | Add-Member -NotePropertyName javaArgs -NotePropertyValue $jvm }
-                $changed = $true
+                $changed = $true; $memSet = $true
             }
         }
         if ($changed) {
             Copy-Item -LiteralPath $p -Destination "$p.t4c-zaloha" -Force
             [IO.File]::WriteAllText($p, ($j | ConvertTo-Json -Depth 32), $Utf8)
-            Write-Log "Profil Forge v ${f}: nastavena paměť ${x} GB" 'OK'; $set = $true
         }
+        if ($memSet) { Write-Log "Profil Forge v ${f}: nastavena paměť ${x} GB" 'OK'; $set = $true }
     }
     if ($set) { return $x } else { return 0 }
 }
@@ -1581,7 +1595,7 @@ function Invoke-T4CInstall {
 }
 
 function Get-PlayerInfo([string]$Kind) {
-    $howto = if ($Kind -eq 'prism') { 'V Prism Launcheru spusť instanci.' } else { "V launcheru vyber profil 'forge' ($($Cfg.ForgeId)) a klikni na Hrát." }
+    $howto = if ($Kind -eq 'prism') { 'V Prism Launcheru spusť instanci.' } else { "V launcheru vyber instalaci s $($Cfg.ForgeId) ('T4C MC' nebo 'forge') a klikni na Hrát. Nevidíš ji? V záložce Instalace zaškrtni nahoře i modované verze." }
     @(
         '#JAK HRÁT'
         "1) $howto"
@@ -1631,7 +1645,7 @@ function Show-Done($Sum, [int]$MemGb, [string]$Head) {
     if ($Sum.Backup) { $lines.Add("Záloha původních modů: $(Split-Path $Sum.Backup -Leaf)") }
     if ($Sum.Removed.Count) { $lines.Add('Odebráno (je v záloze): ' + ($Sum.Removed -join ', ')) }
     if ($Sum.Server) { $lines.Add("Server $($Cfg.ServerName): $($Sum.Server)") }
-    if ($MemGb) { $lines.Add("Paměť pro hru: $MemGb GB (profil forge)") }
+    if ($MemGb) { $lines.Add("Paměť pro hru: $MemGb GB (profil s Forge)") }
     foreach ($d in $Sum.Duplicates) { $lines.Add("!Duplicitní mod: $d") }
     $lines.Add('')
     foreach ($l in (Get-PlayerInfo $ti.Kind)) { $lines.Add($l) }
@@ -1668,8 +1682,13 @@ function Start-FullInstall {
         $doForge = [T4CUI]::Confirm('Chybí Forge', [string[]]@("Ve složce není Forge $($Cfg.ForgeVersion) pro Minecraft $($Cfg.McVersion).", 'Stáhnu oficiální instalátor z maven.minecraftforge.net, ověřím jeho otisk SHA-256 a nainstaluji klienta.', '', '~Bez Forge se mody nenačtou.'), 'Stáhnout Forge', 'Přeskočit')
         if (-not $doForge) { Write-Log 'Instalace Forge přeskočena' 'WARN' }
         if ($doForge -and -not $Script:Java) {
-            $needJava = [T4CUI]::Confirm('Chybí Java 17', [string[]]@('Forge installer potřebuje Javu 17 nebo novější a žádnou jsem nenašel.', "Stáhnu Eclipse Temurin 17 (JRE) do $env:LOCALAPPDATA\T4C-MC\java.", '~Nic se neinstaluje do systému a nejsou potřeba práva správce.'), 'Stáhnout Javu', 'Zrušit')
+            $needJava = [T4CUI]::Confirm('Chybí Java 17', [string[]]@('Forge installer potřebuje Javu 17 nebo novější a žádnou jsem nenašel.', "Stáhnu Eclipse Temurin 17 (JRE) do $JavaDir.", '~Nic se neinstaluje do systému a nejsou potřeba práva správce.'), 'Stáhnout Javu', 'Zrušit')
             if (-not $needJava) { return 'menu' }
+        }
+    }
+    if ($ti.Kind -eq 'official') {
+        while (Get-Process -Name MinecraftLauncher -ErrorAction SilentlyContinue) {
+            if (-not [T4CUI]::Confirm('Zavři Minecraft Launcher', [string[]]@('Minecraft Launcher je spuštěný. Při zavření by přepsal seznam instalací a T4C MC by v něm chyběl.', '', 'Zavři ho (i ikonu u hodin) a pak pokračuj.'), 'Je zavřený', 'Zpět')) { return 'menu' }
         }
     }
     $steps = @(); if ($needJava) { $steps += 'Java 17' }; if ($doForge) { $steps += 'Forge' }
@@ -1727,14 +1746,17 @@ try {
     :main while ($true) {
         $ti = Get-TargetInfo $Script:Target
         $javaLine = if ($Script:Java) { "Java $($Script:Java.Major) nalezena" } else { 'Java 17 nenalezena – stáhnu ji, bude-li potřeba' }
+        # Úprava volitelných modů jen tam, kde už T4C MC je (aspoň jeden základní mod ve složce mods).
+        $installed = @(Get-ModList | Where-Object { $_.Group -eq 'B' -and (Test-Path -LiteralPath (Join-Path $Script:Target ('mods\' + $_.File))) }).Count -gt 0
+        $items = @('Instalovat T4C MC'); if ($installed) { $items += 'Přidat / odebrat volitelné mody' }; $items += 'Změnit cílovou složku', 'Otevřít složku hry', 'Konec'
         $c = [T4CUI]::Menu('T4C MC – co chceš udělat?', [string[]]@("Cíl: $(Get-TargetLabel $Script:Target)", $ti.Label, $javaLine),
-            [string[]]@('Instalovat T4C MC', 'Přidat / odebrat volitelné mody', 'Změnit cílovou složku', 'Otevřít složku hry', 'Konec'), 0)
+            [string[]]$items, 0)
         $r = $null
-        switch ($c) {
-            0 { $r = Invoke-Guarded { Start-FullInstall } }
-            1 { $r = Invoke-Guarded { Start-OptionalChange } }
-            2 { Invoke-Guarded { Select-Target } | Out-Null }
-            3 { if (Test-Path -LiteralPath $Script:Target) { Start-Process explorer.exe -ArgumentList "`"$($Script:Target)`"" } }
+        switch ($(if ($c -ge 0) { $items[$c] })) {
+            'Instalovat T4C MC' { $r = Invoke-Guarded { Start-FullInstall } }
+            'Přidat / odebrat volitelné mody' { $r = Invoke-Guarded { Start-OptionalChange } }
+            'Změnit cílovou složku' { Invoke-Guarded { Select-Target } | Out-Null }
+            'Otevřít složku hry' { if (Test-Path -LiteralPath $Script:Target) { Start-Process explorer.exe -ArgumentList "`"$($Script:Target)`"" } }
             default { $r = 'exit' }
         }
         if ($r -eq 'exit') { break main }
