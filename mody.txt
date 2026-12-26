@@ -3,6 +3,7 @@
 #
 # skupina|soubor|velikost|sha512|url                                B = základ, R = povinné
 # O|soubor|velikost|sha512|url|popisek|co dělá|zap/vyp|potřebuje    volitelné, pořadí = pořadí v nabídce
+# Poslední řádek musí zůstat „# konec“, podle něj se pozná, že se seznam stáhl celý.
 
 # Základ
 B|[forge]ctov-3.4.14.jar|6772753|66c5846c0065afb1bad3001bccaa32f58cb8e608c3914d6611a20e30fd145dd0487a6255ee410b72cfee6f28f06c19dda4216459b230ded693c2772b2576b28e|https://cdn.modrinth.com/data/fgmhI8kH/versions/o7mg6MeV/%5Bforge%5Dctov-3.4.14.jar
@@ -83,3 +84,4 @@ O|FallingTree-1.20.1-4.3.6.jar|401913|5379f6161037d94190b040639f077314f151035b80
 O|Neruina-2.1.1-forge+1.20.1.jar|3083386|8597526b68383230c44f8078dfa3755429ab1bcd5d5a349ffd590745bf23622b2694320f3b450ce6efa2bf68a6d5663bcb2549ddb6c6bc3f565cc101b76d3a6c|https://cdn.modrinth.com/data/1s5x833P/versions/3dEDxcSK/Neruina-2.1.1-forge%2B1.20.1.jar|Neruina (proti pádům)|Když se rozbije mob nebo blok, vypne ho, místo aby spadla hra.|zap|
 O|open-parties-and-claims-forge-1.20.1-0.34.1.jar|2054971|18d31c97aa8cbc42f422fed4e7eae519dbd4dde21fde8e9d0faa3584b3fd64d4192db2be59fda62936692f7e724b4977093911da334aaa28dfbcfa70bbea0077|https://cdn.modrinth.com/data/gF3BGWvG/versions/guurXl3W/open-parties-and-claims-forge-1.20.1-0.34.1.jar|Open Parties and Claims|Zabraná území a party.|zap|
 O|spark-1.10.53-forge.jar|3114590|15c6a3753dcba380624643a1e19c856240e8f6bed280f908e1be12c6154a86284ac86405c806273842975e0b7270af93ea9b1db5cf575a3853e54e1088cf7343|https://cdn.modrinth.com/data/l6YH9Als/versions/4FXHDE9F/spark-1.10.53-forge.jar|Spark (diagnostika)|Měří, co hru zpomaluje. Na FPS sám nepřidá.|vyp|
+# konec

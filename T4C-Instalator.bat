@@ -1,12 +1,12 @@
 <# : T4C MC - Vanocni instalator (dvojklik). Batch cast jen spusti PowerShell s timto souborem.
 @echo off
 setlocal
-chcp 65001 >nul
+"%SystemRoot%\System32\chcp.com" 65001 >nul
 rem Posledni radek musi zustat jeden: instalator se umi prepsat novou verzi a cmd by pak cetl dal z noveho souboru.
 title T4C MC - Vanocni instalator
 set "T4C_SELF=%~f0"
 set "T4C_DIR=%~dp0"
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -STA -Command ". ([ScriptBlock]::Create([IO.File]::ReadAllText($env:T4C_SELF, [Text.Encoding]::UTF8)))" || (echo. & echo Instalator skoncil s chybou. Podrobnosti jsou v souboru T4C-instalator.log & pause) & exit /b
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -STA -Command ". ([ScriptBlock]::Create([IO.File]::ReadAllText($env:T4C_SELF, [Text.Encoding]::UTF8)))" || (echo. & echo Instalator skoncil s chybou. Podrobnosti jsou v souboru T4C-instalator.log & pause) & exit /b
 #>
 
 
@@ -482,7 +482,7 @@ public static class T4CUI {
         if (y < 0 || y >= H) return;
         for (int k = 0; k < s.Length; k++) {
             int xx = x + k; if (xx < 0 || xx >= W) continue;
-            int i = y * W + xx; int b = CellBg(i); ch[i] = s[k]; fg[i] = c; bg[i] = b;
+            int i = y * W + xx; int b = CellBg(i); ch[i] = char.IsControl(s[k]) ? ' ' : s[k]; fg[i] = c; bg[i] = b;
         }
     }
     static void Fill(int x, int y, int w, int c) { if (y < 0 || y >= H) return; for (int k = 0; k < w; k++) { int xx = x + k; if (xx < 0 || xx >= W) continue; int i = y * W + xx; ch[i] = ' '; bg[i] = c; fg[i] = c; } }
@@ -1321,7 +1321,7 @@ function ConvertFrom-ModList([string]$Text) {
         [pscustomobject]@{ Group = $p[0]; File = $p[1]; Size = [long]$p[2]; Sha512 = $p[3]; Url = $p[4]
             Label = $(if ($o) { $p[5] } else { $p[1] }); Note = $(if ($o) { $p[6] }); On = ($o -and $p[7] -eq 'zap'); Needs = $(if ($o) { $p[8] }) }
     })
-    if (-not @($list | Where-Object { $_.Group -eq 'B' }).Count) { throw 'Seznam modů je prázdný nebo neúplný.' }
+    if ($Text.TrimEnd() -notmatch '\n# konec$' -or -not @($list | Where-Object { $_.Group -eq 'B' }).Count) { throw 'Seznam modů je prázdný nebo neúplný.' }
     return $list
 }
 
@@ -1363,9 +1363,10 @@ function Get-NewInstaller {
 function Update-Installer($New, [string]$Self) {
     $tmp = "$Self.new"
     try {
-        Invoke-WebRequest -Uri $New.Url -OutFile $tmp -UseBasicParsing -TimeoutSec 60 -Headers @{ 'User-Agent' = "T4C-MC-Installer/$($Cfg.Version)" }
+        $r = Invoke-WebRequest -Uri $New.Url -UseBasicParsing -TimeoutSec 60 -Headers @{ 'User-Agent' = "T4C-MC-Installer/$($Cfg.Version)" }
+        [IO.File]::WriteAllBytes($tmp, $r.RawContentStream.ToArray())
         if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $New.Sha256) { throw 'Stažený instalátor nemá správný kontrolní součet.' }
-        [IO.File]::Copy($tmp, $Self, $true)
+        [IO.File]::Replace($tmp, $Self, [NullString]::Value)   # najednou: přerušení nenechá půlku souboru
     } finally { [IO.File]::Delete($tmp) }
     Write-Log "Instalátor aktualizován na verzi $($New.Version)" 'OK'
 }
@@ -1539,15 +1540,24 @@ function Invoke-T4CInstall {
     $new = New-Object Collections.Generic.List[string]
     $srcs = @($items | ForEach-Object { $got[$_.File] } | Where-Object { $_ })
     [long]$total = 0; foreach ($s in $srcs) { $total += (Get-Item -LiteralPath $s).Length }; if ($total -le 0) { $total = 1 }
+    # Starší verze pryč dřív, než se nakopírují nové: přerušení ani zamčený soubor pak nenechá mod dvakrát.
+    $leafs = @{}; $ids = @{}; $sha = @{}
+    foreach ($s in $srcs) { $leafs[[IO.Path]::GetFileName($s)] = $true; foreach ($id in [T4CJar]::ModIds($s)) { $ids[$id] = $true } }
+    foreach ($i in $items) { $sha[$i.File] = $i.Sha512 }
+    foreach ($f in @(Get-ChildItem -LiteralPath $mods -Filter *.jar | Where-Object { -not $leafs.ContainsKey($_.Name) })) {
+        if (-not @([T4CJar]::ModIds($f.FullName) | Where-Object { $ids.ContainsKey($_) }).Count) { continue }
+        [void][IO.Directory]::CreateDirectory($backupDir); Move-Item -LiteralPath $f.FullName -Destination $backupDir
+        $sum.Moved += $f.Name; $sum.Backup = $backupDir; Write-Log "Starší verze přesunuta do zálohy: $($f.Name)" 'OK'
+    }
     [long]$done = 0
     foreach ($src in $srcs) {
         $leaf = [IO.Path]::GetFileName($src); $dest = Join-Path $mods $leaf; $len = (Get-Item -LiteralPath $src).Length
         $same = $false
         if (Test-Path -LiteralPath $dest) {
-            if ((Get-Item -LiteralPath $dest).Length -eq $len) { $same = $true; Write-Log "Už nainstalováno: $leaf" }
+            if ((Get-FileHash -LiteralPath $dest -Algorithm SHA512).Hash -eq $sha[$leaf]) { $same = $true; Write-Log "Už nainstalováno: $leaf" }
             else { [void][IO.Directory]::CreateDirectory($backupDir); Move-Item -LiteralPath $dest -Destination $backupDir; $sum.Moved += $leaf; $sum.Backup = $backupDir }
         }
-        if (-not $same) { [IO.File]::Copy($src, $dest, $true) }
+        if (-not $same) { [IO.File]::Copy($src, "$dest.part", $true); [IO.File]::Move("$dest.part", $dest) }
         $new.Add($dest); $done += $len
         & $Progress ([int](100 * $done / $total)) "Kopíruji $leaf"
     }
