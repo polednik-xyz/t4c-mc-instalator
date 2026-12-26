@@ -8,6 +8,7 @@ Minecraft 1.20.1 + Forge 47.4.28 a všechny potřebné mody.
 1. Stáhni **[T4C-Instalator.bat](https://github.com/polednik-xyz/t4c-mc-instalator/releases/latest/download/T4C-Instalator.bat)**.
 2. Dvakrát na něj klikni. Když Windows ukáže „Systém Windows ochránil váš počítač“, klikni na **Další informace → Přesto spustit**.
 3. V menu zvol **Instalovat T4C MC**, vyber volitelné mody (šipky + mezerník) a potvrď Enterem.
+   Mody označené **+FPS** zrychlují hru. Nad seznamem je u každého modu česky napsané, co dělá.
    Pod seznamem vidíš náhled modu, na kterém stojíš (ikona, popis a počet stažení z Modrinthu); **M** otevře jeho stránku na Modrinthu.
 4. Na konci klikni na **Spustit hru**.
 
@@ -23,6 +24,9 @@ Nepotřebuješ práva správce. Ovládá se šipkami, Enterem a Esc.
 - Přidá server **T4C MC** do seznamu serverů. Tvoje ostatní servery zůstanou.
 - V oficiálním launcheru nastaví profilu Forge paměť 4–6 GB podle RAM (jen když tam žádná není).
 - Všechno zapisuje do `T4C-instalator.log` vedle sebe.
+
+Máš T4C MC z dřívější verze a chceš nové mody na FPS? Stáhni si instalátor znovu a zaškrtni je v menu
+**Přidat / odebrat volitelné mody**.
 
 Volitelné mody můžeš později přidat nebo odebrat v menu **Přidat / odebrat volitelné mody** (položka se ukáže, až je T4C MC nainstalovaný).
 

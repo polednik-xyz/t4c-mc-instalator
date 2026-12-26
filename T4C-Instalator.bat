@@ -518,7 +518,7 @@ public static class T4CUI {
             need = (mode == M_DONE && pHead.Length > 0 ? 2 : 0) + 6;
             foreach (string raw in pLines) need += Wrap(raw.TrimStart('!', '#', '~'), Math.Max(10, iw)).Count;
         }
-        else if (mode == M_CHECK && pIds.Length > 0) need = 20;   // místo pro náhled z Modrinthu
+        else if (mode == M_CHECK && pIds.Length > 0) need = 22;   // místo pro náhled z Modrinthu
         return Math.Max(1, Math.Min(10, H - 3 - need));
     }
 
@@ -554,6 +554,7 @@ public static class T4CUI {
 
     static void DrawCheck(int ix, int iw, int y, int bot) {
         for (int k = 0; k < pInfo.Length && y < bot - 2; k++, y++) Put(ix, y, Clip(pInfo[k], iw), DIM);
+        if (pNotes.Length == pItems.Length && pSel >= 0 && pSel < pNotes.Length && y < bot - 2) Put(ix, y++, Clip(pNotes[pSel], iw), GOLD);
         if (pInfo.Length > 0) y++;
         int cols = iw >= 92 ? 3 : 2; pCols = cols; int cw = iw / cols;
         for (int k = 0; k < pItems.Length; k++) {
@@ -561,7 +562,8 @@ public static class T4CUI {
             if (yy >= bot - 1) break;
             if (k == pSel) HiBar(xx - 1, yy, cw);
             Put(xx, yy, pChk[k] ? "[■]" : "[ ]", pChk[k] ? GREENC : DIM);
-            Put(xx + 4, yy, Clip(pItems[k], cw - 6), k == pSel ? WHITE : CREAM);
+            string t = Clip(pItems[k], cw - 6); Put(xx + 4, yy, t, k == pSel ? WHITE : CREAM);
+            if (t.EndsWith("+FPS")) Put(xx + 4 + t.Length - 4, yy, "+FPS", k == pSel ? WHITE : GREENC);
         }
         if (pIds.Length == pItems.Length && pSel >= 0 && pSel < pIds.Length)
             DrawPreview(ix, iw, y + (pItems.Length + cols - 1) / cols + 1, bot - 2, pIds[pSel]);
@@ -875,7 +877,8 @@ public static class T4CUI {
                                     : "←↑↓→ pohyb    Mezerník zapnout/vypnout    A všechno    Enter pokračovat    Esc zpět"; }
     }
     // req[i] = index modu, který i potřebuje (nebo -1)
-    public static bool[] CheckList(string title, string[] info, string[] labels, bool[] state, int[] req) {
+    public static bool[] CheckList(string title, string[] info, string[] labels, string[] notes, bool[] state, int[] req) {
+        lock (L) pNotes = notes ?? new string[0];
         SetCheck(title, info, labels, state, 0);
         try { return CheckLoop(labels.Length, req); } finally { lock (L) pIds = new string[0]; }
     }
@@ -904,15 +907,15 @@ public static class T4CUI {
     static void Toggle(int i, bool on, int[] req) {
         pChk[i] = on;
         if (req == null) return;
-        if (on && req[i] >= 0) pChk[req[i]] = true;
-        if (!on) for (int j = 0; j < req.Length; j++) if (req[j] == i) pChk[j] = false;
+        if (on && req[i] >= 0) Toggle(req[i], true, req);
+        if (!on) for (int j = 0; j < req.Length; j++) if (req[j] == i) Toggle(j, false, req);
     }
 
     // ---------- náhled modů z Modrinthu (stahuje se na pozadí, jednou za běh) ----------
     class MrMod { public string Title = "", Desc = "", Slug = "", Cats = ""; public long Downloads, Follows; public int[] Icon; public int IconW, IconH; }
     static readonly Dictionary<string, MrMod> mr = new Dictionary<string, MrMod>();
     static volatile int mrState;   // 0 nic, 1 načítám, 2 načteno, 3 chyba
-    static string[] pIds = new string[0];
+    static string[] pIds = new string[0], pNotes = new string[0];
     public static string PreviewError = "";
     const string MR_UA = "polednik-xyz/t4c-mc-instalator (mc.polednik.xyz)";
     static readonly Dictionary<string, string> MrCat = new Dictionary<string, string> {
@@ -1333,6 +1336,10 @@ B|TerraBlender-forge-1.20.1-3.0.1.11.jar|107575|a784082052e229167f52f01a4ec5d0a7
 B|voicechat-forge-1.20.1-2.6.22.jar|4923439|23c8b3a593fe506af8d8e0edc0afb45349777d5cdea41ffc3fa99afc2e3b9bc7770bb9951f674017ea5b3c23e111b0c6031ebd61820c9a0b5191e3992d9c8798|https://cdn.modrinth.com/data/9eGKb6K1/versions/S11m0QIb/voicechat-forge-1.20.1-2.6.22.jar
 O|appleskin-forge-mc1.20.1-2.5.1.jar|47428|3176f928fb6c60d27f5edb610ca4ab0236175404eebf32797a1ec6cdd794bb294a260231579578536d03571377e43c6181adc75d8dd2c0733f17fce4f7e636b9|https://cdn.modrinth.com/data/EsAfCjCV/versions/XdXDExVF/appleskin-forge-mc1.20.1-2.5.1.jar
 O|embeddium-0.3.31+mc1.20.1.jar|1320675|ffbf2da4685260a4d5c14c621708bd20722563f084f042d3dfb0a7b87f048e39299648c854a93939129da0d23a15a91ec628560d601e76074b08e275f6e132e9|https://cdn.modrinth.com/data/sk9rgfiA/versions/UTbfe5d1/embeddium-0.3.31%2Bmc1.20.1.jar
+O|entityculling-forge-1.12.3-mc1.20.1.jar|1532642|064a3b6f7bc625fe3dfe467eae4533cc7c53df4eacba53d81d945881900d906d1491875038cd1971806295d4150e0f44cfb70c7d982f3a86cb744771c0839ac3|https://cdn.modrinth.com/data/NNAgCjsB/versions/cpYS7AdN/entityculling-forge-1.12.3-mc1.20.1.jar
+O|ImmediatelyFast-Forge-1.5.6+1.20.4.jar|532088|7fe3a5a42c72c220e4aad0f7e525d491fbc3efd90365c69dee45fe3bd68c84d3f12293200850aa919b599faf780d811c72b11b329aef1c1e9a6808bcf789a1a9|https://cdn.modrinth.com/data/5ZwdcRci/versions/6XSg01MA/ImmediatelyFast-Forge-1.5.6%2B1.20.4.jar
+O|BadOptimizations-3.0.1-1.20.1.jar|444649|cd95bc7ec81455790d2e288d7f29c03e21d92d1646467cd4375653a175e3e8ae5144a9884f39784c8ce6bcb7ba07704edf2f8ca4dec7a1ea2e71f945b7f4fe3a|https://cdn.modrinth.com/data/g96Z4WVZ/versions/o0bSalN4/BadOptimizations-3.0.1-1.20.1.jar
+O|colorwheel-forge-1.3.3+mc1.20.1.jar|1143108|5c18c96dac8a06c3527ffe22b5c956920039ee1c4b802773eb2d2d2832f1dd2cfc898914828961e67908cf477907f98d27ea597bd4ea7d64cd6719fa24331712|https://cdn.modrinth.com/data/BzHgFoGz/versions/L3RPouTA/colorwheel-forge-1.3.3%2Bmc1.20.1.jar
 O|FallingTree-1.20.1-4.3.6.jar|401913|5379f6161037d94190b040639f077314f151035b804f432a0f9082271a9fddd630eeee4a599ce4ff26a1a6fa57eedfc7b25c551d2d68cd130823f18bd2145ad9|https://cdn.modrinth.com/data/Fb4jn8m6/versions/SLGqTNx5/FallingTree-1.20.1-4.3.6.jar
 O|Jade-1.20.1-Forge-11.13.3.jar|553487|72025c4ad6d26522bafe3d5d6ac9d4702c006a868312cb34df8a7a2398a4618205839607b129c167fd176e58cb7655f08e3afbf1993925c80d4fcc559c45a037|https://cdn.modrinth.com/data/nvQzSEkH/versions/xJQHCmWJ/Jade-1.20.1-Forge-11.13.3.jar
 O|MouseTweaks-forge-mc1.20.1-2.25.1.jar|76237|a3bb0272c0a1a3be9250dfee030bb8f86217fa6a32bd534be8c940fdd8c466c800c2df85874877983ced36ecfc28c8ced6c0d42107c1ab621385b4be9a7c65eb|https://cdn.modrinth.com/data/aC3cM3Vq/versions/7JVXOe3K/MouseTweaks-forge-mc1.20.1-2.25.1.jar
@@ -1368,18 +1375,33 @@ O|jei-1.20.1-forge-15.56.0.205.jar|1778129|1306fe15c81d54aa9ff8f3d9f04812c0d61ff
 R|expandability-9.0.4.jar|80765|1894912ec74d1379cbe86e0197955daadf3998f398abe8d01d5f8636e8035db87bc0c0f786c726426cd465ec9ecdcd89f62e5b5ceb23ac4f506632e84295e2ca|https://mediafilez.forgecdn.net/files/5301/414/expandability-9.0.4.jar
 '@
 
+# Volitelné mody: vzor souboru = popisek, co mod dělá. Pořadí tady = pořadí v nabídce, „+FPS“ se v ní zvýrazní.
 $Pretty = [ordered]@{
-    '^embeddium' = 'Embeddium (víc FPS)'; '^oculus' = 'Oculus (shadery)'; '^xaerominimap' = "Xaero's Minimap"; '^xaeroworldmap' = "Xaero's World Map"
-    '^jei-' = 'JEI (recepty)'; '^jade' = 'Jade (info o blocích)'; '^appleskin' = 'AppleSkin (jídlo)'; '^mouse-?tweaks' = 'Mouse Tweaks'
-    '^sound-?physics' = 'Sound Physics'; '^fallingtree' = 'FallingTree (kácení)'; '^neruina' = 'Neruina (proti pádům)'; '^open-parties-and-claims' = 'Open Parties and Claims'
+    '^embeddium' = 'Embeddium +FPS', 'Rychlejší vykreslování světa. Základ, na FPS má největší vliv.'
+    '^entityculling' = 'Entity Culling +FPS', 'Nekreslí moby a truhly, které máš schované za zdí.'
+    '^ImmediatelyFast' = 'ImmediatelyFast +FPS', 'Rychleji kreslí moby, částice, texty a ukazatele na obrazovce.'
+    '^BadOptimizations' = 'BadOptimizations +FPS', 'Nepočítá znovu světlo a barvu oblohy, když se nezměnily.'
+    '^oculus' = 'Oculus (shadery)', 'Umožní zapnout shadery (FPS s nimi klesne). Potřebuje Embeddium.'
+    '^colorwheel' = 'Colorwheel +FPS', 'Zrychlí stroje z Create, když hraješ se shadery. Potřebuje Oculus.'
+    '^xaerominimap' = "Xaero's Minimap", 'Minimapa v rohu obrazovky.'
+    '^xaeroworldmap' = "Xaero's World Map", 'Velká mapa všeho, co jsi prozkoumal.'
+    '^jei-' = 'JEI (recepty)', 'Seznam všech předmětů a receptů vedle inventáře.'
+    '^jade' = 'Jade (info o blocích)', 'Ukáže, na jaký blok nebo moba se díváš.'
+    '^appleskin' = 'AppleSkin (jídlo)', 'Ukáže, kolik hladu ti jídlo doplní.'
+    '^mouse-?tweaks' = 'Mouse Tweaks', 'Věci v inventáři přesouváš tažením myši a kolečkem.'
+    '^sound-?physics' = 'Sound Physics', 'Ozvěna v jeskyních a tlumený zvuk za zdí.'
+    '^fallingtree' = 'FallingTree (kácení)', 'Skácíš celý strom naráz.'
+    '^neruina' = 'Neruina (proti pádům)', 'Když se rozbije mob nebo blok, vypne ho, místo aby spadla hra.'
+    '^open-parties-and-claims' = 'Open Parties and Claims', 'Zabraná území a party.'
 }
 
 function Get-ModList {
     foreach ($l in ($ModManifest -split "`r?`n")) {
         if (-not $l.Trim()) { continue }
         $p = $l.Trim().Split('|')
-        $label = $p[1]; foreach ($k in $Pretty.Keys) { if ($p[1] -match $k) { $label = $Pretty[$k]; break } }
-        [pscustomobject]@{ Group = $p[0]; File = $p[1]; Size = [long]$p[2]; Sha512 = $p[3]; Url = $p[4]; Label = $label }
+        $label = $p[1]; $note = ''; $rank = 0
+        foreach ($k in $Pretty.Keys) { if ($p[1] -match $k) { $label, $note = $Pretty[$k]; break }; $rank++ }
+        [pscustomobject]@{ Group = $p[0]; File = $p[1]; Size = [long]$p[2]; Sha512 = $p[3]; Url = $p[4]; Label = $label; Note = $note; Rank = $rank }
     }
 }
 
@@ -1636,11 +1658,11 @@ function Invoke-Guarded([scriptblock]$Action) {
 }
 
 function Select-Optional([object[]]$Opt, [bool[]]$State, [string]$Info) {
-    $emb = -1; for ($i = 0; $i -lt $Opt.Count; $i++) { if ($Opt[$i].File -match '^embeddium') { $emb = $i } }
-    $req = [int[]]@(for ($i = 0; $i -lt $Opt.Count; $i++) { if ($Opt[$i].File -match '^oculus') { $emb } else { -1 } })
+    $files = @($Opt | ForEach-Object { $_.File }); $needs = @{ oculus = 'embeddium'; colorwheel = 'oculus' }
+    $req = [int[]]@(foreach ($f in $files) { $n = $needs[($f -split '-')[0]]; if ($n) { [array]::IndexOf($files, @($files -match "^$n-")[0]) } else { -1 } })
     # Náhled z Modrinthu: ID projektu je v URL souboru (cdn.modrinth.com/data/<id>/...).
     [T4CUI]::Previews([string[]]@($Opt | ForEach-Object { if ($_.Url -match '^https://cdn\.modrinth\.com/data/([A-Za-z0-9]+)/') { $Matches[1] } else { '' } }))
-    $res = [T4CUI]::CheckList('Volitelné mody', [string[]]@($Info, 'Oculus (shadery) potřebuje Embeddium, zapne se s ním.'), [string[]]@($Opt | ForEach-Object { $_.Label }), $State, $req)
+    $res = [T4CUI]::CheckList('Volitelné mody', [string[]]@($Info), [string[]]@($Opt | ForEach-Object { $_.Label }), [string[]]@($Opt | ForEach-Object { $_.Note }), $State, $req)
     if ([T4CUI]::PreviewError) { Write-Log "Náhled z Modrinthu: $([T4CUI]::PreviewError)" 'WARN' }
     if ($null -eq $res) { return $null }
     return , $res
@@ -1675,9 +1697,10 @@ function Show-Done($Sum, [int]$MemGb, [string]$Head) {
 }
 
 function Start-FullInstall {
-    $opt = @(Get-ModList | Where-Object { $_.Group -eq 'O' })
+    $opt = @(Get-ModList | Where-Object { $_.Group -eq 'O' } | Sort-Object Rank)
     $baseCount = @(Get-ModList | Where-Object { $_.Group -ne 'O' }).Count
-    $sel = Select-Optional $opt ([bool[]]@($opt | ForEach-Object { $true })) "Základní a povinné mody ($baseCount) se instalují vždy. Tyhle jsou na tobě:"
+    # Colorwheel je vypnutý: pomůže jen se shadery a má otevřená hlášení o blikání a pádech (docs/mody.md).
+        $sel = Select-Optional $opt ([bool[]]@($opt | ForEach-Object { $_.File -notmatch '^colorwheel' })) "Základní a povinné mody ($baseCount) se instalují vždy. Tyhle jsou na tobě:"
     if ($null -eq $sel) { return 'menu' }
     $chosen = @(for ($i = 0; $i -lt $opt.Count; $i++) { if ($sel[$i]) { $opt[$i] } })
 
@@ -1710,7 +1733,7 @@ function Start-FullInstall {
 }
 
 function Start-OptionalChange {
-    $opt = @(Get-ModList | Where-Object { $_.Group -eq 'O' })
+    $opt = @(Get-ModList | Where-Object { $_.Group -eq 'O' } | Sort-Object Rank)
     $mods = Join-Path $Script:Target 'mods'
     $state = [bool[]]@($opt | ForEach-Object { Test-Path -LiteralPath (Join-Path $mods $_.File) })
     $sel = Select-Optional $opt $state 'Zaškrtnuté se doinstalují, odškrtnuté se přesunou do zálohy (nic se nemaže).'
