@@ -1,0 +1,47 @@
+# Změna v mody.txt platí pro hráče hned po mergi, proto se tu hra nejdřív opravdu spustí se všemi mody.
+name: Test modů
+on:
+  pull_request:
+    paths: [mody.txt, T4C-Instalator.bat, .github/workflows/test-modu.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  seznam:
+    name: Seznam přečte instalátor
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          $env:T4C_NOGUI = '1'; $env:T4C_MODLIST = "$PWD\mody.txt"
+          . ([ScriptBlock]::Create([IO.File]::ReadAllText("$PWD\T4C-Instalator.bat", [Text.Encoding]::UTF8)))
+          Initialize-ModList; "Modů v seznamu: $(@(Get-ModList).Count)"
+  hra:
+    name: Hra se všemi mody
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stáhnout mody a ověřit SHA-512
+        run: |
+          mkdir -p run/mods
+          grep -E '^[BRO][|]' mody.txt | while IFS='|' read -r g file size sha url rest; do
+            curl -fsSL --retry 3 -o "run/mods/$file" "$url" </dev/null
+            echo "$sha  run/mods/$file" | sha512sum -c --quiet -
+          done
+          ls run/mods | wc -l
+      - uses: actions/setup-java@v4
+        with: { java-version: 17, distribution: temurin }
+      - name: Spustit hru a vstoupit do světa
+        uses: headlesshq/mc-runtime-test@1b891c928eeadfcff3009fbb169b11e15bfd29b5 # v5.1.0
+        with:
+          mc: 1.20.1
+          modloader: forge
+          mc-runtime-test: lexforge
+          java: 17
+          # Bez vývojářských testů: ty z Create v běžné hře shodí start.
+          headlessmc-command: '--jvm "-Djava.awt.headless=true -DMcRuntimeGameTest=false"'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: logy, path: "run/logs/\nrun/crash-reports/", if-no-files-found: ignore }

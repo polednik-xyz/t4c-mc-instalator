@@ -1,18 +1,12 @@
 <# : T4C MC - Vanocni instalator (dvojklik). Batch cast jen spusti PowerShell s timto souborem.
 @echo off
 setlocal
-chcp 65001 >nul
+"%SystemRoot%\System32\chcp.com" 65001 >nul
+rem Posledni radek musi zustat jeden: instalator se umi prepsat novou verzi a cmd by pak cetl dal z noveho souboru.
 title T4C MC - Vanocni instalator
 set "T4C_SELF=%~f0"
 set "T4C_DIR=%~dp0"
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -STA -Command ". ([ScriptBlock]::Create([IO.File]::ReadAllText($env:T4C_SELF, [Text.Encoding]::UTF8)))"
-if errorlevel 1 (
-  echo.
-  echo Instalator skoncil s chybou. Podrobnosti jsou v souboru T4C-instalator.log
-  pause
-)
-endlocal
-exit /b
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -STA -Command ". ([ScriptBlock]::Create([IO.File]::ReadAllText($env:T4C_SELF, [Text.Encoding]::UTF8)))" || (echo. & echo Instalator skoncil s chybou. Podrobnosti jsou v souboru T4C-instalator.log & pause) & exit /b
 #>
 
 
@@ -26,6 +20,8 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
 
 $Cfg = @{
+    Version      = '1.4'   # stejná jako tag release (v1.4)
+    Repo         = 'polednik-xyz/t4c-mc-instalator'
     McVersion    = '1.20.1'
     ForgeVersion = '47.4.28'
     ForgeId      = '1.20.1-forge-47.4.28'
@@ -486,7 +482,7 @@ public static class T4CUI {
         if (y < 0 || y >= H) return;
         for (int k = 0; k < s.Length; k++) {
             int xx = x + k; if (xx < 0 || xx >= W) continue;
-            int i = y * W + xx; int b = CellBg(i); ch[i] = s[k]; fg[i] = c; bg[i] = b;
+            int i = y * W + xx; int b = CellBg(i); ch[i] = char.IsControl(s[k]) ? ' ' : s[k]; fg[i] = c; bg[i] = b;
         }
     }
     static void Fill(int x, int y, int w, int c) { if (y < 0 || y >= H) return; for (int k = 0; k < w; k++) { int xx = x + k; if (xx < 0 || xx >= W) continue; int i = y * W + xx; ch[i] = ' '; bg[i] = c; fg[i] = c; } }
@@ -518,7 +514,7 @@ public static class T4CUI {
             need = (mode == M_DONE && pHead.Length > 0 ? 2 : 0) + 6;
             foreach (string raw in pLines) need += Wrap(raw.TrimStart('!', '#', '~'), Math.Max(10, iw)).Count;
         }
-        else if (mode == M_CHECK && pIds.Length > 0) need = 20;   // místo pro náhled z Modrinthu
+        else if (mode == M_CHECK && pIds.Length > 0) need = 22;   // místo pro náhled z Modrinthu
         return Math.Max(1, Math.Min(10, H - 3 - need));
     }
 
@@ -554,6 +550,7 @@ public static class T4CUI {
 
     static void DrawCheck(int ix, int iw, int y, int bot) {
         for (int k = 0; k < pInfo.Length && y < bot - 2; k++, y++) Put(ix, y, Clip(pInfo[k], iw), DIM);
+        if (pNotes.Length == pItems.Length && pSel >= 0 && pSel < pNotes.Length && y < bot - 2) Put(ix, y++, Clip(pNotes[pSel], iw), GOLD);
         if (pInfo.Length > 0) y++;
         int cols = iw >= 92 ? 3 : 2; pCols = cols; int cw = iw / cols;
         for (int k = 0; k < pItems.Length; k++) {
@@ -561,7 +558,8 @@ public static class T4CUI {
             if (yy >= bot - 1) break;
             if (k == pSel) HiBar(xx - 1, yy, cw);
             Put(xx, yy, pChk[k] ? "[■]" : "[ ]", pChk[k] ? GREENC : DIM);
-            Put(xx + 4, yy, Clip(pItems[k], cw - 6), k == pSel ? WHITE : CREAM);
+            string t = Clip(pItems[k], cw - 6); Put(xx + 4, yy, t, k == pSel ? WHITE : CREAM);
+            if (t.EndsWith("+FPS")) Put(xx + 4 + t.Length - 4, yy, "+FPS", k == pSel ? WHITE : GREENC);
         }
         if (pIds.Length == pItems.Length && pSel >= 0 && pSel < pIds.Length)
             DrawPreview(ix, iw, y + (pItems.Length + cols - 1) / cols + 1, bot - 2, pIds[pSel]);
@@ -875,7 +873,8 @@ public static class T4CUI {
                                     : "←↑↓→ pohyb    Mezerník zapnout/vypnout    A všechno    Enter pokračovat    Esc zpět"; }
     }
     // req[i] = index modu, který i potřebuje (nebo -1)
-    public static bool[] CheckList(string title, string[] info, string[] labels, bool[] state, int[] req) {
+    public static bool[] CheckList(string title, string[] info, string[] labels, string[] notes, bool[] state, int[] req) {
+        lock (L) pNotes = notes ?? new string[0];
         SetCheck(title, info, labels, state, 0);
         try { return CheckLoop(labels.Length, req); } finally { lock (L) pIds = new string[0]; }
     }
@@ -904,15 +903,15 @@ public static class T4CUI {
     static void Toggle(int i, bool on, int[] req) {
         pChk[i] = on;
         if (req == null) return;
-        if (on && req[i] >= 0) pChk[req[i]] = true;
-        if (!on) for (int j = 0; j < req.Length; j++) if (req[j] == i) pChk[j] = false;
+        if (on && req[i] >= 0) Toggle(req[i], true, req);
+        if (!on) for (int j = 0; j < req.Length; j++) if (req[j] == i) Toggle(j, false, req);
     }
 
     // ---------- náhled modů z Modrinthu (stahuje se na pozadí, jednou za běh) ----------
     class MrMod { public string Title = "", Desc = "", Slug = "", Cats = ""; public long Downloads, Follows; public int[] Icon; public int IconW, IconH; }
     static readonly Dictionary<string, MrMod> mr = new Dictionary<string, MrMod>();
     static volatile int mrState;   // 0 nic, 1 načítám, 2 načteno, 3 chyba
-    static string[] pIds = new string[0];
+    static string[] pIds = new string[0], pNotes = new string[0];
     public static string PreviewError = "";
     const string MR_UA = "polednik-xyz/t4c-mc-instalator (mc.polednik.xyz)";
     static readonly Dictionary<string, string> MrCat = new Dictionary<string, string> {
@@ -1294,93 +1293,82 @@ function Expand-ZipEntries([string]$ZipPath, [string[]]$EntryNames, [string]$Des
     return , $written.ToArray()
 }
 
-# --- Seznam modů -------------------------------------------------------------
-# Stahují se z Modrinthu (cdn.modrinth.com), Expandability z CurseForge CDN (na Modrinthu pro Forge není).
-# Každý soubor se ověří otiskem SHA-512.
-# Skupina|soubor|velikost|sha512|url   B = základ, R = povinné, O = volitelné
-$ModManifest = @'
-B|[forge]ctov-3.4.14.jar|6772753|66c5846c0065afb1bad3001bccaa32f58cb8e608c3914d6611a20e30fd145dd0487a6255ee410b72cfee6f28f06c19dda4216459b230ded693c2772b2576b28e|https://cdn.modrinth.com/data/fgmhI8kH/versions/o7mg6MeV/%5Bforge%5Dctov-3.4.14.jar
-B|alexsmobs-1.22.9.jar|26350793|b50280057926d750f9ffbf6a8df36deb37529356895f6bf59f25d272ecf69afccec65ec1a5c3a8bfad24f9475c15b93c5ec4666447b1fce26a90c41445bbfb04|https://cdn.modrinth.com/data/2cMuAZAp/versions/XoIASRVU/alexsmobs-1.22.9.jar
-B|architectury-9.2.14-forge.jar|580602|cf67f2050cafa00f0bee42e6d7bef77fdb808ac4f71742f7b4d6d5c1e6ffb49561a5a252f332d2b78a9767bdb5faa284611790dba303fbdc736ae36d794f61c7|https://cdn.modrinth.com/data/lhGA9TYQ/versions/1MKTLiiG/architectury-9.2.14-forge.jar
-B|bettercombat-forge-1.9.0+1.20.1.jar|1054339|0778902ce693ae56afd9a928e0629470095dff0324c6856fc45ee51a8efcfa622cc22edaa07ed40814d3b13851d62b27d144e9858e5209a6cf70fd3651f081e8|https://cdn.modrinth.com/data/5sy6g3kz/versions/rnhiaw3t/bettercombat-forge-1.9.0%2B1.20.1.jar
-B|BiomesOPlenty-1.20.1-18.0.0.592.jar|21800460|cc8aab089379484994f45224804d60bce78020880cdf595f36e0f1514d0decc4faab450ac26f304703311515aa548b75b24d339008fc0cf383b7dd0da853a9fc|https://cdn.modrinth.com/data/HXF82T3G/versions/zAvWfIlG/BiomesOPlenty-1.20.1-18.0.0.592.jar
-B|BOMD-Forge-1.20.1-1.1.2.jar|1753623|f67acaec9e34ec8b580aaf69f98c05067feff996156c7ee9c2d8372f8544dad73d9fe942a5c43db687caf47c1f0c8f3d3d318e5fb0c87bfcf702242218cf81ab|https://cdn.modrinth.com/data/hFUzfDsn/versions/2Kw4xPhp/BOMD-Forge-1.20.1-1.1.2.jar
-B|CerbonsAPI-Forge-1.20.1-1.1.0.jar|241148|757e11d6bda175025b88688becd0e70fec8f00d50ee0861537968a79f1053853c4c8845ba62bb689b8734ec7f0c8c2f1029fb1daf897152337662bbc5b47c438|https://cdn.modrinth.com/data/GkIc6rRo/versions/XWZQbKsr/CerbonsAPI-Forge-1.20.1-1.1.0.jar
-B|citadel-2.6.3-1.20.1.jar|3185275|42e3fa0ddefb1ebdbba4242d81caede834cd0bbd96e4e90b12b2157a5b07c68b625f64046de1f9e1ad4d6056d3536e17207be5f4b24960582052d713b13f22c0|https://cdn.modrinth.com/data/jJfV67b1/versions/lTAAe4sZ/citadel-2.6.3-1.20.1.jar
-B|cloth-config-11.1.165-forge.jar|1182234|63b799f6a435851c623caabc9d5209716a81151e7f2f06ff5947dce7e74ffad9da9cf952c9256c23ec4e15e29dbd7d982cb0c8367b1e8ef319aeee496126ff9d|https://cdn.modrinth.com/data/9s6osm5g/versions/XDxq18VI/cloth-config-11.1.165-forge.jar
-B|create-1.20.1-6.0.8.jar|19170905|5b51f5d31437d9bfbf221b67459abd87260d284874e1e23b7ed1d522b23a48059a3b1d2c1c541428da35dc6be15561b4f3c7f36aac6df3a0e8db6a278f6b0316|https://cdn.modrinth.com/data/LNytGWDc/versions/8amzvn9x/create-1.20.1-6.0.8.jar
-B|createaddition-1.20.1-1.3.3.jar|1577313|a34f5c3b0226069d2882a3e23ba0e364a78bc5d26983b0cecea8d998718f454d3238ab7c5b4b3ef1749b6f2b26a4e427839c7c32468558fa7a8edb0edc727d10|https://cdn.modrinth.com/data/kU1G12Nn/versions/9LgyB6Yb/createaddition-1.20.1-1.3.3.jar
-B|curios-forge-5.14.1+1.20.1.jar|398066|1373f95fd111c977db2f6adcef8e4eb486a2d926a3e17374692dee4ac3d65857de6446c16922b531aa5ace2c23c666a7fcc28c720b2917c1e04808d15648ba87|https://cdn.modrinth.com/data/vvuO3ImH/versions/IPQlZkz1/curios-forge-5.14.1%2B1.20.1.jar
-B|ExplorersCompass-1.20.1-1.4.0-forge.jar|174387|cc95056c371c4588d7e5f26509f58118f2335faa6985832cb9df0814877ac8b0aee7910dc5d30953b8b3571d7b6a99d76871a22f55f8f415266185ce6ec2285e|https://cdn.modrinth.com/data/RV1qfVQ8/versions/7ZdJbCOx/ExplorersCompass-1.20.1-1.4.0-forge.jar
-B|ferritecore-6.0.1-forge.jar|123034|a1960a7c03dc32d4ccaccaf28afdd9b078758bbd62d15a91d4039a83fa9397a098e89b69591f6bd5190254d9ee97e502504154b9aec764adb8c65f000b75ba2c|https://cdn.modrinth.com/data/uXXizFIs/versions/DG5Fn9Sz/ferritecore-6.0.1-forge.jar
-B|fzzy_config-0.7.7+1.20.1+forge.jar|2397175|d082b2fcdd2411312f0ce096c35e6167c453f85c979c4273cc92cf246cd0855d825865d79d47933a1bf3f1caaaf17b5a9415d4cb58ace26582434843380e3c1d|https://cdn.modrinth.com/data/hYykXjDp/versions/53kg5uoF/fzzy_config-0.7.7%2B1.20.1%2Bforge.jar
-B|geckolib-forge-1.20.1-4.8.6.jar|1045192|48492c749e3ef4ed12ee4211430e51b67c4aa05ac022fe18b498686769b430b2de925966b6739d6f277fa8c25dc92028892e4e4259d90f1816ce1415cd37113e|https://cdn.modrinth.com/data/8BmcQJ2H/versions/l8N3pwg6/geckolib-forge-1.20.1-4.8.6.jar
-B|guardvillagers-1.20.1-1.6.20.jar|204837|3c5a61a5d12e186dbf9ee76c23ab123e425bcea0828f04c1b07cda31b153688af26b2922a8276dd0c251f3c4019eaca715d591901a80837e39c145fc5d8aa79a|https://cdn.modrinth.com/data/H1sntfo8/versions/MOpy8RE8/guardvillagers-1.20.1-1.6.20.jar
-B|kotlinforforge-4.13.0-all.jar|8131545|1a49bac34deb37bb21f8238deb121ab0bcd3dd03c4232da7fb49d7f9e14823c622f70c782d32069b85528371c534ae81dbdc17be5a578a8fcc635709e1792f90|https://cdn.modrinth.com/data/ordsPcFz/versions/mgARHmaN/kotlinforforge-4.13.0-all.jar
-B|L_Enders_Cataclysm-3.31.jar|73916104|0dccedd79e3e555f5a38075612d91aec23e1f6ca674e7637ea88c669095b44554385abb75826dfa5a0170585c6b3c3b6d9465bed049c0186d80f75d88f45c5e8|https://cdn.modrinth.com/data/46KJle7n/versions/C3H0azzB/L_Enders_Cataclysm-3.31.jar
-B|lionfishapi-3.0.jar|101931|a7cf6c9bf27a77b45efe434a166f9c99efdb6db14e5d88ce8417c6364aea9d250a9f43627e9e0ac162e106517fccf51cebb5035852c8449fb7fb299a083770c4|https://cdn.modrinth.com/data/FoVacERa/versions/CPftDBcY/lionfishapi-3.0.jar
-B|lithostitched-forge-1.20.1-1.4.12.jar|480788|bb96c8518cf0ccfa1210fee4f01ff38cbee09c3b7f82df330cef8fe4d2c8cfca19a1c7d36136fdd3f23804cb814317de99f907cd5880a8bf1229397e0b2ffc25|https://cdn.modrinth.com/data/XaDC71GB/versions/Uqt1Zm1l/lithostitched-forge-1.20.1-1.4.12.jar
-B|modernfix-forge-5.28.9+mc1.20.1.jar|1045690|3030c924c9b059fe7154c06d4c6c061eb152c5c543207cdf1e884775aac34842b8c2d279abf13e97a077a2835b845efddc717f11d6f134c99d5335d120754026|https://cdn.modrinth.com/data/nmDcB62a/versions/bN1zN6sT/modernfix-forge-5.28.9%2Bmc1.20.1.jar
-B|mowziesmobs-1.8.2.jar|36033850|c1c5f7b8cba4dbbe57f8eb7150bea94a72076ef4ae923adf7fe1147eef703e4fedc7914a12d51fb4152faccaad94c4053ce3ff21cca8905bf2da17de61db43b0|https://cdn.modrinth.com/data/BFbX9xcm/versions/acYEfsJa/mowziesmobs-1.8.2.jar
-B|naturalist-5.0pre2+forge-1.20.1.jar|3793857|431f72f970c53827d2e69cda078d327dc538700b0bc2588c98cee47c81c923f6a8709a3d2520bfd8485e6a934c426839239809e5cad5541e1de6ea55726f6c5a|https://cdn.modrinth.com/data/F8BQNPWX/versions/LbtmTtvK/naturalist-5.0pre2%2Bforge-1.20.1.jar
-B|NaturesCompass-1.20.1-1.12.0-forge.jar|227495|885671553f322c3125557343a66260b0723e6ad474d6786b1f252712162fee6175666f6ec640969dd9e0e09a26e95a69c3ab3626d78341644d3c0c86a244939c|https://cdn.modrinth.com/data/fPetb5Kh/versions/eRSDvCjN/NaturesCompass-1.20.1-1.12.0-forge.jar
-B|player-animation-lib-forge-1.0.2-rc1+1.20.jar|181437|cb9f6a3aaa943823a85fdd716ddb3c7623af2b3520926c3a98d170c52d31908894808fb61c52bea39bae622dbab59d50b4bad56f7ca0533a9c3350d412c33729|https://cdn.modrinth.com/data/gedNE4y2/versions/xe2EVE6q/player-animation-lib-forge-1.0.2-rc1%2B1.20.jar
-B|radium-mc1.20.1-0.12.4+git.26c9d8e.jar|713454|7b59c491d72801257c740626faab8c14ed580db28493c474147341531bca3de5ea822d4042d3786ae619449b6f6ffc1001a1cdc1b9276ec900e57ab17dd8989a|https://cdn.modrinth.com/data/2gvRmQXx/versions/n947JjJH/radium-mc1.20.1-0.12.4%2Bgit.26c9d8e.jar
-B|simplyswords-forge-neoforge-1.70.2-1.20.1.jar|15765792|f4ba377dc5a3cfa99859933c45746f2c730e5fa2b7a0af40fc3b93a396fa3f671799231af0286e9766e5629a334105f1ede63668a3aa9fff72fbf5f97a76ac61|https://cdn.modrinth.com/data/bK3Ubu9p/versions/Na6e94J1/simplyswords-forge-neoforge-1.70.2-1.20.1.jar
-B|SimplyTooltips-forge-0.1.5-1.20.1.jar|5418741|802790a630344de51c74f30e02ac1a2454b6dbc8450e7ea0101495a9196a7d320ad746b4a4628fa43f6e615b6bf15acd9574791c69c4ce5caea756e71dfc5895|https://cdn.modrinth.com/data/6avVoBVB/versions/s87jNabF/SimplyTooltips-forge-0.1.5-1.20.1.jar
-B|Steam_Rails-1.7.4+forge-mc1.20.1.jar|17058058|ac3e619a2fb8d0a70a9b6efa48cee6212c642afbfa3271ad577a2f46427d109fda3025f4f2b6be818481706ee4e1076dcbcc8fe7e5083e06a58f18ee529de334|https://cdn.modrinth.com/data/ZzjhlDgM/versions/sWuWpSM1/Steam_Rails-1.7.4%2Bforge-mc1.20.1.jar
-B|TerraBlender-forge-1.20.1-3.0.1.11.jar|107575|a784082052e229167f52f01a4ec5d0a7d94a27f2832f5df6918a99f5b680818c8d7c0116fd4897cdff044e9d2bc3129a13ba1454d1cd3ec9d851260d8c2c97fc|https://cdn.modrinth.com/data/kkmrDlKT/versions/IfcgopfA/TerraBlender-forge-1.20.1-3.0.1.11.jar
-B|voicechat-forge-1.20.1-2.6.22.jar|4923439|23c8b3a593fe506af8d8e0edc0afb45349777d5cdea41ffc3fa99afc2e3b9bc7770bb9951f674017ea5b3c23e111b0c6031ebd61820c9a0b5191e3992d9c8798|https://cdn.modrinth.com/data/9eGKb6K1/versions/S11m0QIb/voicechat-forge-1.20.1-2.6.22.jar
-O|appleskin-forge-mc1.20.1-2.5.1.jar|47428|3176f928fb6c60d27f5edb610ca4ab0236175404eebf32797a1ec6cdd794bb294a260231579578536d03571377e43c6181adc75d8dd2c0733f17fce4f7e636b9|https://cdn.modrinth.com/data/EsAfCjCV/versions/XdXDExVF/appleskin-forge-mc1.20.1-2.5.1.jar
-O|embeddium-0.3.31+mc1.20.1.jar|1320675|ffbf2da4685260a4d5c14c621708bd20722563f084f042d3dfb0a7b87f048e39299648c854a93939129da0d23a15a91ec628560d601e76074b08e275f6e132e9|https://cdn.modrinth.com/data/sk9rgfiA/versions/UTbfe5d1/embeddium-0.3.31%2Bmc1.20.1.jar
-O|FallingTree-1.20.1-4.3.6.jar|401913|5379f6161037d94190b040639f077314f151035b804f432a0f9082271a9fddd630eeee4a599ce4ff26a1a6fa57eedfc7b25c551d2d68cd130823f18bd2145ad9|https://cdn.modrinth.com/data/Fb4jn8m6/versions/SLGqTNx5/FallingTree-1.20.1-4.3.6.jar
-O|Jade-1.20.1-Forge-11.13.3.jar|553487|72025c4ad6d26522bafe3d5d6ac9d4702c006a868312cb34df8a7a2398a4618205839607b129c167fd176e58cb7655f08e3afbf1993925c80d4fcc559c45a037|https://cdn.modrinth.com/data/nvQzSEkH/versions/xJQHCmWJ/Jade-1.20.1-Forge-11.13.3.jar
-O|MouseTweaks-forge-mc1.20.1-2.25.1.jar|76237|a3bb0272c0a1a3be9250dfee030bb8f86217fa6a32bd534be8c940fdd8c466c800c2df85874877983ced36ecfc28c8ced6c0d42107c1ab621385b4be9a7c65eb|https://cdn.modrinth.com/data/aC3cM3Vq/versions/7JVXOe3K/MouseTweaks-forge-mc1.20.1-2.25.1.jar
-O|Neruina-2.1.1-forge+1.20.1.jar|3083386|8597526b68383230c44f8078dfa3755429ab1bcd5d5a349ffd590745bf23622b2694320f3b450ce6efa2bf68a6d5663bcb2549ddb6c6bc3f565cc101b76d3a6c|https://cdn.modrinth.com/data/1s5x833P/versions/3dEDxcSK/Neruina-2.1.1-forge%2B1.20.1.jar
-O|oculus-mc1.20.1-1.8.0.jar|2851119|1bb4ac77400d6684347988ed298a692c2cb15cf7923693607eb8739b171a20fef7412259e9e157111d9ce21779badab386029956f7d2283a9e611722a373e9d5|https://cdn.modrinth.com/data/GchcoXML/versions/iQ1SwGc3/oculus-mc1.20.1-1.8.0.jar
-O|open-parties-and-claims-forge-1.20.1-0.34.1.jar|2054971|18d31c97aa8cbc42f422fed4e7eae519dbd4dde21fde8e9d0faa3584b3fd64d4192db2be59fda62936692f7e724b4977093911da334aaa28dfbcfa70bbea0077|https://cdn.modrinth.com/data/gF3BGWvG/versions/guurXl3W/open-parties-and-claims-forge-1.20.1-0.34.1.jar
-O|sound-physics-remastered-forge-1.20.1-1.5.1.jar|206984|5509a7b51ec1d57aae2af0a0200bda474539fcfe28303f3ff0158ba95b8e7a88ae023d8a9bd97d4626a6a8ce809506e19cdcb05b76e8be5bf8a0450c5d6a46b1|https://cdn.modrinth.com/data/qyVF9oeo/versions/x0sJ9PeR/sound-physics-remastered-forge-1.20.1-1.5.1.jar
-R|supermartijn642configlib-1.1.8-forge-mc1.20.jar|206584|476595aacc7c66a0cf7bcd56143975122ea54ae4c5b61a232d3b0b9b1e3c013575efcc05de31a5d2c4e129542bfd8ae255a25d1486a4e08961cc4a303940fd19|https://cdn.modrinth.com/data/LN9BxssP/versions/ZKor79dR/supermartijn642configlib-1.1.8-forge-mc1.20.jar
-O|xaerominimap-forge-1.20.1-26.6.0.jar|2196194|9c566a2b9537c37b438a38a060cc251187e6643e96522466c50c90c7fa747a4e4edc3a5fff0f31fb042e1eeefd047df2a57d1bbe6a3d741837cef8cdb6426a25|https://cdn.modrinth.com/data/1bokaNcj/versions/dB6E0CY9/xaerominimap-forge-1.20.1-26.6.0.jar
-O|xaeroworldmap-forge-1.20.1-1.47.0.jar|1429424|a8c775ad1645cd3dc922072955fff65f7874bd6a1c99e6a61d370e7a9a5880e450ba61dafa6c719ad8f719fcff3b17ec6124b7f47288009547b4b136d81e5657|https://cdn.modrinth.com/data/NcUtCpym/versions/KtEupJvB/xaeroworldmap-forge-1.20.1-1.47.0.jar
-R|artifacts-forge-9.5.20.jar|850972|d3d95d6ef25deed30038a61c087cdb73164c5383eeea78f826300f8a9c3e7c86ac58a67f30b2545c087017c4e8bcbe4d3a641d23fa0614dde646e1f5fd985fe0|https://cdn.modrinth.com/data/P0Mu4wcQ/versions/wvGxoBog/artifacts-forge-9.5.20.jar
-R|bookofdragons-1.4.2-1.20.1.jar|13729098|47e1e70a084b21a2b25da1ae951b1edd5a4c7a977b97d42515f4373fd5b91bd65d72a9fdf77695c9e9cde4542ff909865328999f567a6b3c6ff5881bdd955301|https://cdn.modrinth.com/data/fJee0CPJ/versions/uJpUGHKB/bookofdragons-1.4.2-1.20.1.jar
-R|carryon-forge-1.20.1-2.1.2.7.jar|439457|4f75afb703dd71c322d4e2e27d28d7ab4afeb0c242bcee6d1eb5fef59ee4347352f1ca55f1826743957d2e95a951ed13884356485b0a979b14010915079e2c29|https://cdn.modrinth.com/data/joEfVgkn/versions/edGQD16r/carryon-forge-1.20.1-2.1.2.7.jar
-R|createdeco-2.0.3-1.20.1-forge.jar|3509013|50b7e9bb7b09d720160b2491528f2ab751ad2299541be75cc6941e6b6c3d2d40faff5c5fa07a1bea9e3f43b73146ef6e0fdf6a106e65246b9767dd81053766bf|https://cdn.modrinth.com/data/sMvUb4Rb/versions/e9gaSRMd/createdeco-2.0.3-1.20.1-forge.jar
-R|crittersandcompanions-forge-1.20.1-2.7.2.jar|2113043|864204e07a07e501ef75de7fb3f8054c08920ba39fd3088b0f906fa266e43fb3a64b6671c530fc2c1c1118de74b62496ec691b16b3d07c2bb6a816cf8487b00e|https://cdn.modrinth.com/data/Yd4wb5wZ/versions/fGklnhZz/crittersandcompanions-forge-1.20.1-2.7.2.jar
-R|emotecraft-for-MC1.20.1-2.2.7-b.build.50-forge.jar|680255|46ac9c5260232edd24f16d1724fe1acd0690f448927ba888add9d3a7a3a24fc6bec91ff171686ef7feb49f8ded40f9c7a53b25559ea8e9c60133dfdafde89e89|https://cdn.modrinth.com/data/pZ2wrerK/versions/2f5mEUPY/emotecraft-for-MC1.20.1-2.2.7-b.build.50-forge.jar
-R|FarmersDelight-1.20.1-1.3.4.jar|3311051|932ae0ab95fa0755bb5a79fbf1d1e31d0e86f3c0f5186796ed06973a3019a618ee8c66a4eae5b901909aed6232abb2bd3b1ff0e1905f74fc70644fada94a80b5|https://cdn.modrinth.com/data/R2OftAxM/versions/SiIpcZzM/FarmersDelight-1.20.1-1.3.4.jar
-R|faunaengine-1.3+1.20.1-forge.jar|3831061|6fa7826867aa4b116a8fea9cf22d0116675f9a27e04ad99600c4b21c3b7b7b3cdc72b00779daa5ad047fee293f5d065fd2382ca04bb9f01025974b46dbcc8063|https://cdn.modrinth.com/data/94WRYNtT/versions/98U2IeKC/faunaengine-1.3%2B1.20.1-forge.jar
-R|FramedBlocks-9.4.3.jar|4251314|19a098bbf9ee7ee39f6b785bbce5f87b9dca58a491fa16eba2f38cfa106f37ee90c1ce56686a50adef8f5d3086e3c22a6127ed02bdf3f80d57297c8f7c1b49fc|https://cdn.modrinth.com/data/wbgfS34j/versions/lSiHA1qU/FramedBlocks-9.4.3.jar
-R|hapi-forge-1.20.1-1.2.1.jar|1442616|692a475e1cfc16359321015f54ea18cc0ec6f515baff71c3bc20b46195a52cebc1adc1f2852fe6b11652941587ef8b7fd3487e7b3ad1440c7b88eb4e716af02d|https://cdn.modrinth.com/data/yv9f5EAG/versions/TgghJ7qM/hapi-forge-1.20.1-1.2.1.jar
-R|hybrid_aquatic-forge-1.20.1-1.7.5.jar|6824578|171ea8e5f73901b73a8a3c5701047bf3035f04f148f7c19e503b02ecd3ee5ca468c4d1ec1e81aa167e816411b3a6ee2275b36d2a358858f4af0d8390a76a2af4|https://cdn.modrinth.com/data/HH4FjUqN/versions/E0Lnb2d7/hybrid_aquatic-forge-1.20.1-1.7.5.jar
-R|lootr-forge-1.20-0.7.35.94.jar|463485|a04c6371376bfdac2b10cbb2bb9af7ded10ac26faaeb252b59aab2f02c2b2064c2c4ab665fb6ea218243e89d6f237d878c6951638bb948edead2c0a604dd023a|https://cdn.modrinth.com/data/EltpO5cN/versions/mWTXC1ZX/lootr-forge-1.20-0.7.35.94.jar
-R|moonlight-1.20-2.16.39-forge.jar|1423451|972d18375a4d028e421d755c111d0a523787b831fabb3160d5c5eced0df9b863f2fb515582b6fc117995c2abf908e17eb6fd17e88cf62e0c8f6adcbd777a3f17|https://cdn.modrinth.com/data/twkfQtEc/versions/rF6052yd/moonlight-1.20-2.16.39-forge.jar
-R|sophisticatedbackpacks-1.20.1-3.26.27.2293.jar|1350084|36f0ac4b20237f1e2fb5c5559f1cb2a528a45dc6e9e0a4ee8623ce1f435682083caff88cfdd223c11f2239c186a505f8d6b4ac7f35642aa48704f990a5a1abc8|https://cdn.modrinth.com/data/TyCTlI4b/versions/WVSWWqHW/sophisticatedbackpacks-1.20.1-3.26.27.2293.jar
-R|sophisticatedbackpackscreateintegration-1.20.1-0.1.13.193.jar|97694|8b977ae2736842fc9ef4d0672c23626c639413bb216a4aca9425f52588389227e23223723df688e5d2f56fa1fff2c7bc19e06ad498dafd275672d8a3c8ed2a04|https://cdn.modrinth.com/data/s85zLEDe/versions/E16cU80t/sophisticatedbackpackscreateintegration-1.20.1-0.1.13.193.jar
-R|sophisticatedcore-1.20.1-1.5.47.2523.jar|1811716|92fbb2ba92749d7fdf5a8aa16e282da0389e2ea1eed4f792ddbfa580d35637b8b6d17efc9586443893c1cdb83ab5ccc11aeb543c5bb3d4d485660f3f7b572b8a|https://cdn.modrinth.com/data/nmoqTijg/versions/dhjpc9g6/sophisticatedcore-1.20.1-1.5.47.2523.jar
-R|sophisticatedstorage-1.20.1-1.5.29.2277.jar|2124668|f6157a64a364f44661e084f1c94a437b41dbb21a6a129378d94246ee10062833256cd48f23665780efbd521eda4cd1681007ca1d4bed96f1ac1809ec5f074c37|https://cdn.modrinth.com/data/hMlaZH8f/versions/i41v0lcg/sophisticatedstorage-1.20.1-1.5.29.2277.jar
-R|supplementaries-1.20-3.1.45-forge.jar|13687393|c36348069266890b8476e515bd44a571c6632a406a61b2d2e4fc121fd47fdbb2127e28dbffc8dff0242b8e2dea1968e64c68a370408aee9d090b26070e767bdf|https://cdn.modrinth.com/data/fFEIiSDQ/versions/geO7x6Vi/supplementaries-1.20-3.1.45-forge.jar
-R|tombstone-1.20.1-9.1.5.jar|2560746|57283c5dce944a4eaec4240a0d2bb33d5c6f009a5b6a7a7334f48c286aa17ecd794e7025ff87e61b5555ce29667eb2ad336d92e4235d1384e0172b485e23338a|https://cdn.modrinth.com/data/YT5K34AB/versions/nTAliy2r/tombstone-1.20.1-9.1.5.jar
-R|yet_another_config_lib_v3-3.6.6+1.20.1-forge.jar|1105891|7fdd923ae94c1ada9bf0524f21cdfbb4f870ea93b26d02f369829585892fc5a2f61e60f43a6686ee611ff11bde8f123f178279e2de453c8fb320264153a0e8d9|https://cdn.modrinth.com/data/1eAoo2KR/versions/sCWgXDYQ/yet_another_config_lib_v3-3.6.6%2B1.20.1-forge.jar
-R|YungsApi-1.20-Forge-4.0.6.jar|370524|7d83d94a90e55a712f6508485c044ff202916e9b9b9166b75177cb8f2eb919543bbbe1547d11c41cfd4763820f934235f47c0b26dd9e89bc1030954afa9fb889|https://cdn.modrinth.com/data/Ua7DFN59/versions/PJOYAmAs/YungsApi-1.20-Forge-4.0.6.jar
-O|jei-1.20.1-forge-15.56.0.205.jar|1778129|1306fe15c81d54aa9ff8f3d9f04812c0d61ffaaae433c29621f926db8f8e2c898669ccdd99e025849859d38b7a2eac170c466390b467f4dfa77542b5dbdd1678|https://cdn.modrinth.com/data/u6dRKJwZ/versions/9jqubC9n/jei-1.20.1-forge-15.56.0.205.jar
-R|expandability-9.0.4.jar|80765|1894912ec74d1379cbe86e0197955daadf3998f398abe8d01d5f8636e8035db87bc0c0f786c726426cd465ec9ecdcd89f62e5b5ceb23ac4f506632e84295e2ca|https://mediafilez.forgecdn.net/files/5301/414/expandability-9.0.4.jar
-'@
+# --- Seznam modů a aktualizace -----------------------------------------------
+# Seznam je v repu (mody.txt, větev main) a stahuje se při každém spuštění. Formát popisuje hlavička souboru.
+# Soubory jen z Modrinthu a CurseForge CDN, každý se ověří otiskem SHA-512.
+$ModListCache = Join-Path $env:LOCALAPPDATA 'T4C-MC\mody.txt'
+$ModList = @()
+function Get-ModList { $Script:ModList }
 
-$Pretty = [ordered]@{
-    '^embeddium' = 'Embeddium (víc FPS)'; '^oculus' = 'Oculus (shadery)'; '^xaerominimap' = "Xaero's Minimap"; '^xaeroworldmap' = "Xaero's World Map"
-    '^jei-' = 'JEI (recepty)'; '^jade' = 'Jade (info o blocích)'; '^appleskin' = 'AppleSkin (jídlo)'; '^mouse-?tweaks' = 'Mouse Tweaks'
-    '^sound-?physics' = 'Sound Physics'; '^fallingtree' = 'FallingTree (kácení)'; '^neruina' = 'Neruina (proti pádům)'; '^open-parties-and-claims' = 'Open Parties and Claims'
+# Stáhne text z GitHubu (raw nebo API). Hlavička Accept je pro API, raw ji ignoruje.
+function Get-RepoText([string]$Url) {
+    $r = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 8 -Headers @{ 'User-Agent' = "T4C-MC-Installer/$($Cfg.Version)"; Accept = 'application/vnd.github.raw+json' }
+    return [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
 }
 
-function Get-ModList {
-    foreach ($l in ($ModManifest -split "`r?`n")) {
-        if (-not $l.Trim()) { continue }
+# Přísná kontrola: jediný vadný řádek = celý seznam se odmítne.
+function ConvertFrom-ModList([string]$Text) {
+    $seen = @{}
+    $list = @(foreach ($l in ($Text -split "`r?`n")) {
+        if (-not $l.Trim() -or $l.StartsWith('#')) { continue }
         $p = $l.Trim().Split('|')
-        $label = $p[1]; foreach ($k in $Pretty.Keys) { if ($p[1] -match $k) { $label = $Pretty[$k]; break } }
-        [pscustomobject]@{ Group = $p[0]; File = $p[1]; Size = [long]$p[2]; Sha512 = $p[3]; Url = $p[4]; Label = $label }
+        $ok = $p.Count -eq $(if ($p[0] -ceq 'O') { 9 } else { 5 }) -and $p[0] -cmatch '^[BRO]$' -and
+            $p[1] -match '^[\w\[\]+.\- ]+\.jar$' -and $p[2] -match '^[1-9]\d{0,8}$' -and $p[3] -match '^[0-9a-f]{128}$' -and
+            $p[4] -match '^https://(cdn\.modrinth\.com/data|mediafilez\.forgecdn\.net/files)/[\w%.+/\-]+$' -and -not $seen[$p[1]]
+        if (-not $ok -or ($p[0] -ceq 'O' -and $p[7] -notmatch '^(zap|vyp)$')) { throw "Vadný řádek v seznamu modů: $($l.Substring(0, [Math]::Min(80, $l.Length)))" }
+        $seen[$p[1]] = $true
+        $o = $p[0] -ceq 'O'
+        [pscustomobject]@{ Group = $p[0]; File = $p[1]; Size = [long]$p[2]; Sha512 = $p[3]; Url = $p[4]
+            Label = $(if ($o) { $p[5] } else { $p[1] }); Note = $(if ($o) { $p[6] }); On = ($o -and $p[7] -eq 'zap'); Needs = $(if ($o) { $p[8] }) }
+    })
+    if ($Text.TrimEnd() -notmatch '\n# konec$' -or -not @($list | Where-Object { $_.Group -eq 'B' }).Count) { throw 'Seznam modů je prázdný nebo neúplný.' }
+    return $list
+}
+
+function Initialize-ModList {
+    if ($env:T4C_MODLIST) { $Script:ModList = @(ConvertFrom-ModList ([IO.File]::ReadAllText($env:T4C_MODLIST))); return }   # testy
+    foreach ($u in "https://raw.githubusercontent.com/$($Cfg.Repo)/main/mody.txt", "https://api.github.com/repos/$($Cfg.Repo)/contents/mody.txt?ref=main") {
+        try {
+            $t = Get-RepoText $u; $Script:ModList = @(ConvertFrom-ModList $t)
+            Write-Log "Seznam modů z GitHubu: $($Script:ModList.Count) modů" 'OK'
+            try { [void][IO.Directory]::CreateDirectory((Split-Path $ModListCache)); [IO.File]::WriteAllText($ModListCache, $t) } catch { Write-Log "Seznam modů se nepodařilo uložit: $($_.Exception.Message)" 'WARN' }
+            return
+        } catch { Write-Log "Seznam modů z $(([Uri]$u).Host): $($_.Exception.Message)" 'WARN' }
     }
+    if (-not (Test-Path -LiteralPath $ModListCache)) { throw "Nepodařilo se stáhnout seznam modů z GitHubu.`nZkontroluj připojení k internetu a zkus to znovu." }
+    $Script:ModList = @(ConvertFrom-ModList ([IO.File]::ReadAllText($ModListCache)))
+    Write-Log "Používám poslední uložený seznam modů ($((Get-Item -LiteralPath $ModListCache).LastWriteTime.ToString('d. M. yyyy')))" 'WARN'
+}
+
+# Co je potřeba doinstalovat, aby složka seděla se seznamem: chybějící nebo změněné základní a povinné mody
+# a nové verze volitelných modů, které hráč už má (poznají se podle názvu souboru před první číslicí).
+function Get-ModUpdates([string]$GameDir) {
+    $have = @{}; Get-ChildItem -LiteralPath (Join-Path $GameDir 'mods') -Filter *.jar -ErrorAction SilentlyContinue | ForEach-Object { $have[$_.Name] = $_.Length }
+    $list = @(Get-ModList); if (-not @($list | Where-Object { $_.Group -eq 'B' -and $have.ContainsKey($_.File) }).Count) { return }
+    $known = @($list | ForEach-Object { $_.File })
+    $stems = @($have.Keys | Where-Object { $known -notcontains $_ } | ForEach-Object { ($_ -split '\d')[0] })
+    $list | Where-Object { $have[$_.File] -ne $_.Size -and ($_.Group -ne 'O' -or $have.ContainsKey($_.File) -or $stems -contains ($_.File -split '\d')[0]) }
+}
+
+# Novější verze instalátoru na GitHubu, nebo $null. Otisk SHA-256 dodává GitHub u souboru v release.
+function Get-NewInstaller {
+    $rel = (Get-RepoText "https://api.github.com/repos/$($Cfg.Repo)/releases/latest") | ConvertFrom-Json
+    $v = $null; if (-not [version]::TryParse("$($rel.tag_name)".TrimStart('v'), [ref]$v) -or $v -le [version]$Cfg.Version) { return }
+    $a = @($rel.assets | Where-Object { $_.name -eq 'T4C-Instalator.bat' })[0]
+    if (-not $a -or "$($a.digest)" -notmatch '^sha256:([0-9a-f]{64})$') { throw "Verze $v nemá soubor s otiskem SHA-256." }
+    [pscustomobject]@{ Version = "$v"; Url = "https://github.com/$($Cfg.Repo)/releases/download/$($rel.tag_name)/T4C-Instalator.bat"; Sha256 = $Matches[1] }
+}
+
+# Stáhne nový instalátor vedle starého, ověří ho a teprve pak ho vymění.
+function Update-Installer($New, [string]$Self) {
+    $tmp = "$Self.new"
+    try {
+        $r = Invoke-WebRequest -Uri $New.Url -UseBasicParsing -TimeoutSec 60 -Headers @{ 'User-Agent' = "T4C-MC-Installer/$($Cfg.Version)" }
+        [IO.File]::WriteAllBytes($tmp, $r.RawContentStream.ToArray())
+        if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $New.Sha256) { throw 'Stažený instalátor nemá správný kontrolní součet.' }
+        [IO.File]::Replace($tmp, $Self, [NullString]::Value)   # najednou: přerušení nenechá půlku souboru
+    } finally { [IO.File]::Delete($tmp) }
+    Write-Log "Instalátor aktualizován na verzi $($New.Version)" 'OK'
 }
 
 $CacheDir = if ($env:T4C_CACHE) { $env:T4C_CACHE } else { Join-Path $env:LOCALAPPDATA 'T4C-MC\cache\mods' }
@@ -1511,7 +1499,7 @@ function Get-LastLine([string]$Path) {
 
 # --- Hlavní instalace (volá ji menu i testy) ---------------------------------
 # full: záloha celé složky mods, pak základ + povinné + vybrané volitelné.
-# optional: jen přidá $Optional a odsune $Remove do zálohy.
+# optional: jen přidá $Optional (i aktualizace základních modů) a odsune $Remove a staré verze do zálohy.
 function Invoke-T4CInstall {
     param([string]$GameDir, [object[]]$Optional = @(), [object[]]$Remove = @(), [ValidateSet('full', 'optional')][string]$Mode)
     $items = @()
@@ -1552,20 +1540,30 @@ function Invoke-T4CInstall {
     $new = New-Object Collections.Generic.List[string]
     $srcs = @($items | ForEach-Object { $got[$_.File] } | Where-Object { $_ })
     [long]$total = 0; foreach ($s in $srcs) { $total += (Get-Item -LiteralPath $s).Length }; if ($total -le 0) { $total = 1 }
+    # Starší verze pryč dřív, než se nakopírují nové: přerušení ani zamčený soubor pak nenechá mod dvakrát.
+    $leafs = @{}; $ids = @{}; $sha = @{}
+    foreach ($s in $srcs) { $leafs[[IO.Path]::GetFileName($s)] = $true; foreach ($id in [T4CJar]::ModIds($s)) { $ids[$id] = $true } }
+    foreach ($i in $items) { $sha[$i.File] = $i.Sha512 }
+    foreach ($f in @(Get-ChildItem -LiteralPath $mods -Filter *.jar | Where-Object { -not $leafs.ContainsKey($_.Name) })) {
+        if (-not @([T4CJar]::ModIds($f.FullName) | Where-Object { $ids.ContainsKey($_) }).Count) { continue }
+        [void][IO.Directory]::CreateDirectory($backupDir); Move-Item -LiteralPath $f.FullName -Destination $backupDir
+        $sum.Moved += $f.Name; $sum.Backup = $backupDir; Write-Log "Starší verze přesunuta do zálohy: $($f.Name)" 'OK'
+    }
     [long]$done = 0
     foreach ($src in $srcs) {
         $leaf = [IO.Path]::GetFileName($src); $dest = Join-Path $mods $leaf; $len = (Get-Item -LiteralPath $src).Length
         $same = $false
         if (Test-Path -LiteralPath $dest) {
-            if ((Get-Item -LiteralPath $dest).Length -eq $len) { $same = $true; Write-Log "Už nainstalováno: $leaf" }
+            if ((Get-FileHash -LiteralPath $dest -Algorithm SHA512).Hash -eq $sha[$leaf]) { $same = $true; Write-Log "Už nainstalováno: $leaf" }
             else { [void][IO.Directory]::CreateDirectory($backupDir); Move-Item -LiteralPath $dest -Destination $backupDir; $sum.Moved += $leaf; $sum.Backup = $backupDir }
         }
-        if (-not $same) { [IO.File]::Copy($src, $dest, $true) }
+        if (-not $same) { [IO.File]::Copy($src, "$dest.part", $true); [IO.File]::Move("$dest.part", $dest) }
         $new.Add($dest); $done += $len
         & $Progress ([int](100 * $done / $total)) "Kopíruji $leaf"
     }
     if ($Mode -eq 'full') { Write-Log "Nainstalováno: $($sum.Base) základních a $($sum.Required) povinných modů" 'OK' }
-    $sum.Optional = @($Optional | Where-Object { $_ } | ForEach-Object { $_.Label })
+    elseif ($sum.Base + $sum.Required) { Write-Log ('Aktualizováno: ' + (@($items | Where-Object { $_.Group -ne 'O' } | ForEach-Object { $_.File }) -join ', ')) 'OK' }
+    $sum.Optional = @($items | Where-Object { $_.Group -eq 'O' } | ForEach-Object { $_.Label })
     if ($sum.Optional.Count) { Write-Log ('Volitelné mody: ' + ($sum.Optional -join ', ')) 'OK' }
 
     # 3) Duplicity: stejný modId ve dvou jarech
@@ -1636,11 +1634,11 @@ function Invoke-Guarded([scriptblock]$Action) {
 }
 
 function Select-Optional([object[]]$Opt, [bool[]]$State, [string]$Info) {
-    $emb = -1; for ($i = 0; $i -lt $Opt.Count; $i++) { if ($Opt[$i].File -match '^embeddium') { $emb = $i } }
-    $req = [int[]]@(for ($i = 0; $i -lt $Opt.Count; $i++) { if ($Opt[$i].File -match '^oculus') { $emb } else { -1 } })
+    $files = @($Opt | ForEach-Object { $_.File })
+    $req = [int[]]@(foreach ($o in $Opt) { if ($o.Needs) { [array]::IndexOf($files, @($files -match ('^' + [regex]::Escape($o.Needs) + '-'))[0]) } else { -1 } })
     # Náhled z Modrinthu: ID projektu je v URL souboru (cdn.modrinth.com/data/<id>/...).
     [T4CUI]::Previews([string[]]@($Opt | ForEach-Object { if ($_.Url -match '^https://cdn\.modrinth\.com/data/([A-Za-z0-9]+)/') { $Matches[1] } else { '' } }))
-    $res = [T4CUI]::CheckList('Volitelné mody', [string[]]@($Info, 'Oculus (shadery) potřebuje Embeddium, zapne se s ním.'), [string[]]@($Opt | ForEach-Object { $_.Label }), $State, $req)
+    $res = [T4CUI]::CheckList('Volitelné mody', [string[]]@($Info), [string[]]@($Opt | ForEach-Object { $_.Label }), [string[]]@($Opt | ForEach-Object { $_.Note }), $State, $req)
     if ([T4CUI]::PreviewError) { Write-Log "Náhled z Modrinthu: $([T4CUI]::PreviewError)" 'WARN' }
     if ($null -eq $res) { return $null }
     return , $res
@@ -1677,7 +1675,7 @@ function Show-Done($Sum, [int]$MemGb, [string]$Head) {
 function Start-FullInstall {
     $opt = @(Get-ModList | Where-Object { $_.Group -eq 'O' })
     $baseCount = @(Get-ModList | Where-Object { $_.Group -ne 'O' }).Count
-    $sel = Select-Optional $opt ([bool[]]@($opt | ForEach-Object { $true })) "Základní a povinné mody ($baseCount) se instalují vždy. Tyhle jsou na tobě:"
+    $sel = Select-Optional $opt ([bool[]]@($opt | ForEach-Object { $_.On })) "Základní a povinné mody ($baseCount) se instalují vždy. Tyhle jsou na tobě:"
     if ($null -eq $sel) { return 'menu' }
     $chosen = @(for ($i = 0; $i -lt $opt.Count; $i++) { if ($sel[$i]) { $opt[$i] } })
 
@@ -1725,6 +1723,27 @@ function Start-OptionalChange {
     return (Show-Done $sum 0 'Volitelné mody upraveny')
 }
 
+function Start-ModUpdate {
+    $upd = @(Get-ModUpdates $Script:Target)
+    [T4CUI]::BeginProgress('Aktualizuji mody', [string[]]@('Stahování modů', 'Instalace modů'))
+    $sum = Invoke-T4CInstall -GameDir $Script:Target -Optional $upd -Mode optional
+    return (Show-Done $sum 0 'Mody jsou aktuální')
+}
+
+# Vrací $true, když se spustila nová verze a tahle má skončit. Chyba aktualizace instalaci nebrání.
+function Invoke-SelfUpdate {
+    if ($env:T4C_MODLIST -or -not $env:T4C_SELF) { return $false }
+    try { $new = Get-NewInstaller } catch { Write-Log "Kontrola nové verze: $($_.Exception.Message)" 'WARN'; return $false }
+    if (-not $new) { Write-Log "Instalátor $($Cfg.Version) je aktuální" 'OK'; return $false }
+    Write-Log "Je dostupná verze instalátoru $($new.Version)"
+    if (-not [T4CUI]::Confirm('Nová verze instalátoru', [string[]]@("Máš verzi $($Cfg.Version), na GitHubu je $($new.Version).", 'Stáhnu ji, ověřím a instalátor se spustí znovu.'), 'Aktualizovat', 'Teď ne')) { return $false }
+    try { Update-Installer $new $env:T4C_SELF; Start-Process -FilePath $env:T4C_SELF; return $true }
+    catch {
+        Write-Log "Aktualizace instalátoru selhala: $($_.Exception.Message)" 'ERROR'
+        [T4CUI]::Message('Aktualizace se nepovedla', [string[]]@('Pokračuju se starou verzí. Novou si můžeš stáhnout ručně:', "github.com/$($Cfg.Repo)/releases/latest")); return $false
+    }
+}
+
 function Select-Target {
     $c = @(Get-TargetCandidates)
     $labels = [string[]](@($c | ForEach-Object { Get-TargetLabel $_ }) + 'Vybrat jinou složku…')
@@ -1751,16 +1770,20 @@ try {
     if ($Script:Java) { Write-Log "Java $($Script:Java.Major): $($Script:Java.Path)" 'OK' } else { Write-Log 'Java 17+ nenalezena (stáhne se, až bude potřeba)' 'WARN' }
     $Script:Target = if ($env:T4C_TARGET) { $env:T4C_TARGET } else { @(Get-TargetCandidates)[0] }
     [T4CUI]::WaitIntro()
+    if (Invoke-SelfUpdate) { return }
+    Initialize-ModList
     :main while ($true) {
         $ti = Get-TargetInfo $Script:Target
         $javaLine = if ($Script:Java) { "Java $($Script:Java.Major) nalezena" } else { 'Java 17 nenalezena – stáhnu ji, bude-li potřeba' }
         # Úprava volitelných modů jen tam, kde už T4C MC je (aspoň jeden základní mod ve složce mods).
         $installed = @(Get-ModList | Where-Object { $_.Group -eq 'B' -and (Test-Path -LiteralPath (Join-Path $Script:Target ('mods\' + $_.File))) }).Count -gt 0
-        $items = @('Instalovat T4C MC'); if ($installed) { $items += 'Přidat / odebrat volitelné mody' }; $items += 'Změnit cílovou složku', 'Otevřít složku hry', 'Konec'
+        $upd = @(Get-ModUpdates $Script:Target); $updItem = "Aktualizovat mody ($($upd.Count))"
+        $items = @(); if ($upd.Count) { $items += $updItem }; $items += 'Instalovat T4C MC'; if ($installed) { $items += 'Přidat / odebrat volitelné mody' }; $items += 'Změnit cílovou složku', 'Otevřít složku hry', 'Konec'
         $c = [T4CUI]::Menu('T4C MC – co chceš udělat?', [string[]]@("Cíl: $(Get-TargetLabel $Script:Target)", $ti.Label, $javaLine),
             [string[]]$items, 0)
         $r = $null
         switch ($(if ($c -ge 0) { $items[$c] })) {
+            $updItem { $r = Invoke-Guarded { Start-ModUpdate } }
             'Instalovat T4C MC' { $r = Invoke-Guarded { Start-FullInstall } }
             'Přidat / odebrat volitelné mody' { $r = Invoke-Guarded { Start-OptionalChange } }
             'Změnit cílovou složku' { Invoke-Guarded { Select-Target } | Out-Null }
