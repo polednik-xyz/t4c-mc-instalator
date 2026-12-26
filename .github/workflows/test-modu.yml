@@ -35,7 +35,13 @@ jobs:
         with: { java-version: 17, distribution: temurin }
       - name: Spustit hru a vstoupit do světa
         uses: headlesshq/mc-runtime-test@1b891c928eeadfcff3009fbb169b11e15bfd29b5 # v5.1.0
-        with: { mc: 1.20.1, modloader: forge, mc-runtime-test: lexforge, java: 17 }
+        with:
+          mc: 1.20.1
+          modloader: forge
+          mc-runtime-test: lexforge
+          java: 17
+          # Bez vývojářských testů: ty z Create v běžné hře shodí start.
+          headlessmc-command: '--jvm "-Djava.awt.headless=true -DMcRuntimeGameTest=false"'
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: logy, path: "run/logs/\nrun/crash-reports/", if-no-files-found: ignore }
